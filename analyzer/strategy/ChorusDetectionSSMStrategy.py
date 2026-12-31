@@ -78,9 +78,8 @@ class ChorusDetectionSSMStrategy(IAnalysisStrategy):
             )
 
             # sparse → dense 変換
-            R_dense = (
-                np.asarray(R.todense()) if hasattr(R, "todense") else np.asarray(R)
-            )
+            to_dense = getattr(R, "todense", None)
+            R_dense = np.asarray(to_dense() if to_dense else R)
 
             # ---- 3. ラグ行列による繰り返し強度の強調 ----
             # SSM をラグドメインに変換すると、一定の「繰り返し間隔」を持つ区間が

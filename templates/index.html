@@ -524,6 +524,98 @@
             color: var(--neon-blue);
             font-weight: 600;
         }
+        .method-btn:disabled { opacity: 0.45; cursor: wait; }
+        .method-btn:focus-visible, .control-btn:focus-visible, input:focus-visible {
+            outline: 2px solid var(--neon-blue);
+            outline-offset: 2px;
+        }
+
+        /* ジャンル分析・リミックス・立体音響パネル */
+        .studio-panel {
+            background: var(--panel-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: 1.5rem;
+            backdrop-filter: blur(12px);
+        }
+        .panel-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.8rem;
+            margin-bottom: 1rem;
+        }
+        .panel-head h2 { font-size: 1.1rem; font-weight: 600; }
+        .panel-note { font-size: 0.8rem; color: var(--text-muted); line-height: 1.6; }
+        .btn-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+        .genre-row {
+            display: grid;
+            grid-template-columns: 8.5rem 1fr 3rem;
+            gap: 0.8rem;
+            align-items: center;
+            font-size: 0.85rem;
+            margin-bottom: 0.45rem;
+        }
+        .genre-track { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); }
+        .genre-fill { height: 100%; border-radius: 4px; background: var(--neon-blue); }
+        .genre-percent { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+        .genre-timeline { display: flex; gap: 2px; margin: 1rem 0 0.6rem; }
+        .genre-section {
+            min-width: 4px;
+            padding: 0.45rem 0.4rem;
+            border: 0;
+            border-radius: 4px;
+            background: rgba(0, 229, 255, 0.12);
+            color: var(--text-main);
+            font: inherit;
+            font-size: 0.75rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+        }
+        .genre-section.active { background: rgba(0, 229, 255, 0.4); }
+        .slider-label {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+        .slider-label output { min-width: 3.2rem; font-variant-numeric: tabular-nums; }
+        input[type="range"]:not(#seekbar) { accent-color: var(--neon-blue); min-width: 0; }
+        .panel-status { min-height: 1.4em; margin-top: 0.9rem; font-size: 0.85rem; color: var(--text-muted); }
+        .panel-status.error { color: #ff6b8b; }
+        .spatial-body {
+            display: grid;
+            grid-template-columns: 320px minmax(0, 1fr);
+            gap: 1.5rem;
+            margin-top: 1.2rem;
+        }
+        .spatial-body.bypassed .stem-position, .spatial-body.bypassed #spatial-map { opacity: 0.35; }
+        #spatial-map { width: 100%; max-width: 320px; aspect-ratio: 1; margin: 0 auto; touch-action: none; cursor: grab; display: block; }
+        .stem-row {
+            display: grid;
+            grid-template-columns: 6.5rem auto minmax(0, 1fr);
+            gap: 0.4rem 0.8rem;
+            align-items: center;
+            padding: 0.6rem 0;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .stem-name { font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem; }
+        .stem-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+        .stem-buttons { display: flex; gap: 0.3rem; }
+        .stem-buttons .method-btn { padding: 0.25rem 0.6rem; }
+        .stem-position { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; }
+        .stem-position input { width: 110px; }
+        @media (max-width: 800px) {
+            main { padding: 1rem; }
+            .spatial-body { grid-template-columns: minmax(0, 1fr); }
+            .genre-row { grid-template-columns: 6.5rem 1fr 2.6rem; }
+            .stem-row { grid-template-columns: 1fr auto; }
+            .stem-row > .slider-label { grid-column: 1 / -1; }
+        }
     </style>
 </head>
 <body>
@@ -557,6 +649,16 @@
             </button>
         </div>
 
+        <div id="separation-options-bar" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 0.8rem; align-items: center; margin-top: -1rem;">
+            <span style="font-size: 0.85rem; color: var(--text-muted);">ステム分離:</span>
+            <button type="button" class="method-btn active" id="btn-separation-demucs" onclick="setSeparation('demucs')">
+                高品質 (Demucs) [推奨]
+            </button>
+            <button type="button" class="method-btn" id="btn-separation-fast" onclick="setSeparation('fast')">
+                高速・簡易 (歌は分離しない)
+            </button>
+        </div>
+
         <!-- 解析中ローディング -->
         <div id="loading-container">
             <div class="spinner"></div>
@@ -586,7 +688,7 @@
                 <div class="card green">
                     <div class="card-label">Music Genre</div>
                     <div id="val-genre" class="card-value">--</div>
-                    <div class="card-subvalue">AI Spectral Classification</div>
+                    <div id="val-genre-info" class="card-subvalue">--</div>
                 </div>
             </div>
 
@@ -648,6 +750,55 @@
                 </div>
             </div>
 
+            <!-- ジャンル分析 -->
+            <section class="studio-panel">
+                <div class="panel-head"><h2>ジャンル分析</h2></div>
+                <div id="genre-scores"></div>
+                <div id="genre-timeline" class="genre-timeline"></div>
+                <div id="genre-note" class="panel-note"></div>
+            </section>
+
+            <!-- ジャンル変換 -->
+            <section class="studio-panel">
+                <div class="panel-head">
+                    <h2>ジャンル変換</h2>
+                    <label class="slider-label">変換の強さ
+                        <input type="range" id="remix-intensity" min="10" max="100" step="10" value="100">
+                        <output id="remix-intensity-value">100%</output>
+                    </label>
+                </div>
+                <div id="remix-buttons" class="btn-row"></div>
+                <div id="remix-status" class="panel-status" role="status"></div>
+            </section>
+
+            <!-- 立体音響 -->
+            <section class="studio-panel">
+                <div class="panel-head">
+                    <h2>立体音響 <span class="panel-note">ヘッドホン推奨</span></h2>
+                    <div class="btn-row">
+                        <button type="button" id="spatial-toggle" class="method-btn active" aria-pressed="true">立体音響 ON</button>
+                        <button type="button" id="export-wav" class="method-btn">この音をWAVで保存</button>
+                    </div>
+                </div>
+                <div id="scene-buttons" class="btn-row"></div>
+                <div class="btn-row" style="margin-top: 0.8rem;">
+                    <span class="panel-note">残響:</span>
+                    <span id="room-buttons" class="btn-row"></span>
+                    <label class="slider-label">回転
+                        <input type="range" id="orbit-speed" min="-90" max="90" step="6">
+                        <output id="orbit-value"></output>
+                    </label>
+                </div>
+                <div id="spatial-body" class="spatial-body">
+                    <div>
+                        <canvas id="spatial-map" aria-label="音源の配置図。右のスライダーでも操作できます"></canvas>
+                        <p class="panel-note" style="text-align: center;">上から見た図。点をドラッグして配置</p>
+                    </div>
+                    <div id="stem-rows"></div>
+                </div>
+                <div id="spatial-status" class="panel-status" role="status"></div>
+            </section>
+
             <!-- 横スクロール・コードタイムライン -->
             <div class="timeline-container">
                 <div class="timeline-label">Chord Progression Timeline</div>
@@ -662,9 +813,7 @@
         &copy; 2026 Audio Analyzer Studio. Powered by Demucs & Librosa.
     </footer>
 
-    <!-- 音声再生用の非表示オーディオタグ -->
-    <audio id="audio-player" style="display: none"></audio>
-
+    <script src="/static/spatial-engine.js"></script>
     <script>
         // DOM要素
         const uploadZone = document.getElementById('upload-zone');
@@ -683,7 +832,8 @@
         const chordProgressFill = document.getElementById('chord-progress-fill');
         const chorusPanel = document.getElementById('chorus-panel');
         
-        const audioPlayer = document.getElementById('audio-player');
+        const { SpatialPlayer, StemGraph, SCENES, ROOMS } = window.SpatialAudio;
+        const audioPlayer = new SpatialPlayer();
         const btnPlayPause = document.getElementById('btn-play-pause');
         const svgPlay = document.getElementById('svg-play');
         const svgPause = document.getElementById('svg-pause');
@@ -697,10 +847,13 @@
 
         // グローバルデータ
         let analysisResult = null;
-        let audioCtx = null;
-        let analyser = null;
-        let sourceNode = null;
-        let animationFrameId = null;
+        let selectedSeparation = 'demucs';
+
+        function setSeparation(mode) {
+            selectedSeparation = mode;
+            document.getElementById('btn-separation-demucs').classList.toggle('active', mode === 'demucs');
+            document.getElementById('btn-separation-fast').classList.toggle('active', mode === 'fast');
+        }
 
         // ドラッグ＆ドロップイベント設定
         uploadZone.addEventListener('dragover', (e) => {
@@ -739,16 +892,15 @@
             uploadZone.style.display = 'none';
             const optBar = document.getElementById('engine-options-bar');
             if (optBar) optBar.style.display = 'none';
+            document.getElementById('separation-options-bar').style.display = 'none';
             loadingContainer.style.display = 'block';
             dashboard.style.display = 'none';
-            if (audioPlayer) {
-                audioPlayer.pause();
-            }
+            audioPlayer.reset();
 
             const formData = new FormData();
             formData.append('file', file);
 
-            fetch(`/api/analyze?chord_engine=${selectedChordEngine}`, {
+            fetch(`/api/analyze?chord_engine=${selectedChordEngine}&separation=${selectedSeparation}`, {
                 method: 'POST',
                 body: formData
             })
@@ -756,7 +908,8 @@
                 if (!res.ok) throw new Error('解析に失敗しました。対応ファイル形式かご確認ください。');
                 return res.json();
             })
-            .then(data => {
+            .then(async data => {
+                await audioPlayer.load({ key: 'original', stems: data.stems, timeRatio: 1 });
                 analysisResult = data;
                 loadingContainer.style.display = 'none';
                 dashboard.style.display = 'flex';
@@ -765,6 +918,8 @@
             .catch(err => {
                 alert(err.message);
                 uploadZone.style.display = 'block';
+                optBar.style.display = 'flex';
+                document.getElementById('separation-options-bar').style.display = 'flex';
                 loadingContainer.style.display = 'none';
             });
         }
@@ -774,12 +929,8 @@
             // パネル値の設定
             valBpm.innerText = Math.round(data.tempo_bpm || 0);
             valKey.innerText = data.estimated_key || 'Unknown';
-            valKeyConf.innerText = `Confidence: ${(data.confidence || 0).toFixed(2)}`;
+            valKeyConf.innerText = `Confidence: ${(data.key_confidence || 0).toFixed(2)}`;
             valGenre.innerText = data.detected_genre || 'Unknown';
-
-            // オーディオのロード
-            audioPlayer.src = data.audio_url;
-            audioPlayer.load();
 
             // タイムライン構築
             buildTimeline(data.chords || []);
@@ -788,25 +939,30 @@
             renderMethodInfo(data);
             switchChorusMethod('beat_ssm');
 
-            // 再生イベント監視
-            audioPlayer.onloadedmetadata = () => {
-                totalTimeText.innerText = formatTime(audioPlayer.duration);
-                seekbar.max = audioPlayer.duration;
-            };
-
-            audioPlayer.ontimeupdate = () => {
-                const time = audioPlayer.currentTime;
-                currentTimeText.innerText = formatTime(time);
-                seekbar.value = time;
-                updateRealtimeDisplay(time);
-            };
-
-            // シークバーのユーザー操作
-            seekbar.oninput = () => {
-                audioPlayer.currentTime = seekbar.value;
-                updateRealtimeDisplay(seekbar.value);
-            };
+            renderGenreAnalysis(data);
+            initStudio();
+            syncTrackDisplay();
+            resizeCanvas();
         }
+
+        // 再生位置は原曲の時間で扱い、時刻表示だけ実際の再生時間に換算する
+        function syncTrackDisplay() {
+            totalTimeText.innerText = formatTime(audioPlayer.renderDuration);
+            seekbar.max = audioPlayer.duration;
+            syncTimeDisplay();
+        }
+
+        function syncTimeDisplay() {
+            const time = audioPlayer.currentTime;
+            currentTimeText.innerText = formatTime(audioPlayer.renderTime);
+            seekbar.value = time;
+            updateRealtimeDisplay(time);
+        }
+
+        audioPlayer.addEventListener('trackchange', syncTrackDisplay);
+        audioPlayer.addEventListener('timeupdate', syncTimeDisplay);
+        seekbar.step = 'any';
+        seekbar.oninput = () => { audioPlayer.currentTime = Number(seekbar.value); };
 
         // コード進行タイムラインのHTMLカード構築
         function buildTimeline(chords) {
@@ -865,6 +1021,12 @@
         // 再生位置と同期したリアルタイム情報更新
         function updateRealtimeDisplay(time) {
             if (!analysisResult) return;
+
+            const sections = analysisResult.genre_timeline || [];
+            [...$('genre-timeline').children].forEach((node, i) => {
+                const s = sections[i];
+                node.classList.toggle('active', !!s && time >= s.start_sec && time < s.end_sec);
+            });
 
             // 1. 現在のコードの特定
             const chords = analysisResult.chords || [];
@@ -937,40 +1099,361 @@
         }
 
         // 再生 / 一時停止コントロール
-        btnPlayPause.onclick = () => {
-            // Web Audio APIのコンテキスト遅延生成 (ブラウザセキュリティ対応)
-            initAudioContext();
+        btnPlayPause.onclick = () => audioPlayer.paused ? audioPlayer.play() : audioPlayer.pause();
 
-            if (audioPlayer.paused) {
-                audioPlayer.play();
-                svgPlay.style.display = 'none';
-                svgPause.style.display = 'block';
-            } else {
-                audioPlayer.pause();
-                svgPlay.style.display = 'block';
-                svgPause.style.display = 'none';
+        function syncPlayButton() {
+            svgPlay.style.display = audioPlayer.paused ? 'block' : 'none';
+            svgPause.style.display = audioPlayer.paused ? 'none' : 'block';
+        }
+        audioPlayer.addEventListener('play', syncPlayButton);
+        audioPlayer.addEventListener('pause', syncPlayButton);
+
+        // ---------------------------------------------------------- ジャンル分析
+        const $ = (id) => document.getElementById(id);
+
+        function element(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined) node.textContent = text;
+            return node;
+        }
+
+        function button(label, onclick, title) {
+            const node = element('button', 'method-btn', label);
+            node.type = 'button';
+            node.onclick = onclick;
+            if (title) node.title = title;
+            return node;
+        }
+
+        function renderGenreAnalysis(data) {
+            const learned = data.genre_engine === 'ast';
+            const percent = (v) => `${Math.round(v * 100)}%`;
+            $('val-genre-info').textContent = learned
+                ? `学習済みモデル ${percent(data.genre_confidence)}`
+                : '特徴量による目安';
+
+            $('genre-scores').replaceChildren(...(data.genre_scores || []).map(({ genre, score }) => {
+                const row = element('div', 'genre-row');
+                const track = element('div', 'genre-track');
+                const fill = element('div', 'genre-fill');
+                fill.style.width = percent(score);
+                track.append(fill);
+                row.append(element('span', '', genre), track, element('span', 'genre-percent', percent(score)));
+                return row;
+            }));
+
+            $('genre-timeline').replaceChildren(...(data.genre_timeline || []).map((section) => {
+                const node = element('button', 'genre-section', section.genre);
+                node.type = 'button';
+                node.style.flex = `${section.end_sec - section.start_sec} 1 0`;
+                node.title = `${section.genre}  ${formatTime(section.start_sec)}–${formatTime(section.end_sec)}`;
+                node.onclick = () => { audioPlayer.currentTime = section.start_sec; };
+                return node;
+            }));
+
+            const tags = (data.genre_tags || []).map((t) => t.tag).join(', ');
+            $('genre-note').textContent = learned
+                ? (tags ? `検出されたタグ: ${tags}` : '')
+                : '学習済みモデルを利用できなかったため、テンポや音色の特徴量から推定した目安です。';
+        }
+
+        // ---------------------------------------------------------- ジャンル変換
+        const intensity = $('remix-intensity');
+        intensity.oninput = () => { $('remix-intensity-value').value = `${intensity.value}%`; };
+        let remixButtons = {};
+        let activeRemix = 'original';
+
+        function setStatus(id, message, isError = false) {
+            $(id).textContent = message;
+            $(id).classList.toggle('error', isError);
+        }
+
+        function highlight(buttons, activeKey) {
+            for (const [key, node] of Object.entries(buttons)) {
+                node.classList.toggle('active', key === activeKey);
+                node.setAttribute('aria-pressed', key === activeKey);
+            }
+        }
+
+        async function selectRemix(preset) {
+            const track = analysisResult;
+            const nodes = [...Object.values(remixButtons), intensity];
+            nodes.forEach((n) => { n.disabled = true; });
+            try {
+                let variant = { key: 'original', stems: track.stems, timeRatio: 1 };
+                let message = '原曲を再生します。';
+                if (preset) {
+                    setStatus('remix-status', `${preset.label} に変換中... 曲の長さにより数十秒かかります。`);
+                    const response = await fetch(`/api/tracks/${track.track_id}/remix`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ genre: preset.id, intensity: intensity.value / 100 }),
+                    });
+                    if (!response.ok) throw new Error('変換に失敗しました。サーバーのログを確認してください。');
+                    const remix = await response.json();
+                    variant = { key: remix.variant, stems: remix.stems, timeRatio: remix.time_ratio };
+                    message = `${preset.label}: ${Math.round(track.tempo_bpm)} → ${Math.round(remix.tempo_bpm)} BPM。${preset.description}`;
+                }
+                await audioPlayer.load(variant);
+                activeRemix = preset ? preset.id : 'original';
+                setStatus('remix-status', message);
+                renderStemRows();
+            } catch (err) {
+                setStatus('remix-status', err.message, true);
+            } finally {
+                nodes.forEach((n) => { n.disabled = false; });
+                highlight(remixButtons, activeRemix);
+            }
+        }
+
+        // ---------------------------------------------------------- 立体音響
+        const STEMS = {
+            vocals: { label: 'ボーカル', color: '#ff5c9e' },
+            drums: { label: 'ドラム', color: '#ffb84d' },
+            bass: { label: 'ベース', color: '#5dde7a' },
+            other: { label: '伴奏', color: '#00e5ff' },
+            synth: { label: '追加シンセ', color: '#c78bff' },
+        };
+        const sceneButtons = {};
+        const roomButtons = {};
+        const orbitSpeed = $('orbit-speed');
+        let studioReady = false;
+
+        async function initStudio() {
+            activeRemix = 'original';
+            setStatus('remix-status', '');
+            setStatus('spatial-status', '');
+            if (!studioReady) {
+                studioReady = true;
+                for (const [id, scene] of Object.entries(SCENES)) {
+                    sceneButtons[id] = button(scene.label, () => {
+                        audioPlayer.applyScene(id);
+                        syncSpatialControls(id);
+                    });
+                }
+                $('scene-buttons').append(...Object.values(sceneButtons));
+                for (const [id, room] of Object.entries(ROOMS)) {
+                    roomButtons[id] = button(room.label, () => {
+                        audioPlayer.updateSettings({ room: id });
+                        syncSpatialControls();
+                    });
+                }
+                $('room-buttons').append(...Object.values(roomButtons));
+                syncSpatialControls('stage');
+                drawVisualizer();
+                drawSpatialMap();
+            }
+            renderStemRows();
+            if (!Object.keys(remixButtons).length) {
+                try {
+                    const presets = await (await fetch('/api/genres')).json();
+                    remixButtons = { original: button('原曲', () => selectRemix(null)) };
+                    for (const p of presets) {
+                        remixButtons[p.id] = button(p.label, () => selectRemix(p), p.description);
+                    }
+                    $('remix-buttons').replaceChildren(...Object.values(remixButtons));
+                } catch {
+                    setStatus('remix-status', '変換プリセットを取得できませんでした。', true);
+                }
+            }
+            highlight(remixButtons, activeRemix);
+        }
+
+        // sceneId を省略した場合は、手動調整したものとしてシーンの選択表示を外す
+        function syncSpatialControls(sceneId = null) {
+            const settings = audioPlayer.settings;
+            highlight(sceneButtons, sceneId);
+            highlight(roomButtons, settings.room);
+            orbitSpeed.value = settings.orbit;
+            $('orbit-value').value = settings.orbit ? `${settings.orbit}°/秒` : '停止';
+            const toggle = $('spatial-toggle');
+            toggle.textContent = `立体音響 ${settings.enabled ? 'ON' : 'OFF'}`;
+            toggle.classList.toggle('active', settings.enabled);
+            toggle.setAttribute('aria-pressed', settings.enabled);
+            $('spatial-body').classList.toggle('bypassed', !settings.enabled);
+            renderStemRows();
+        }
+
+        $('spatial-toggle').onclick = () => {
+            audioPlayer.updateSettings({ enabled: !audioPlayer.settings.enabled });
+            const active = Object.keys(sceneButtons).find((k) => sceneButtons[k].classList.contains('active'));
+            syncSpatialControls(active);
+        };
+
+        orbitSpeed.oninput = () => {
+            const settings = audioPlayer.settings;
+            const orbit = Number(orbitSpeed.value);
+            // 回転対象のない配置で動かしたときは、低音のドラムとベース以外を回す
+            if (orbit && !Object.values(settings.stems).some((s) => s.orbits)) {
+                ['vocals', 'other', 'synth'].forEach((n) => { settings.stems[n].orbits = true; });
+            }
+            audioPlayer.updateSettings({ orbit });
+            syncSpatialControls();
+        };
+
+        function slider(label, min, max, step, value, format, onchange) {
+            const wrapper = element('label', 'slider-label', label);
+            const input = document.createElement('input');
+            Object.assign(input, { type: 'range', min, max, step, value });
+            const output = element('output', '', format(value));
+            input.oninput = () => {
+                output.value = format(Number(input.value));
+                onchange(Number(input.value));
+            };
+            wrapper.append(input, output);
+            return wrapper;
+        }
+
+        function renderStemRows() {
+            $('stem-rows').replaceChildren(...audioPlayer.stemNames.map((name) => {
+                const stem = audioPlayer.settings.stems[name];
+                const row = element('div', 'stem-row');
+                const title = element('div', 'stem-name');
+                const dot = element('span', 'stem-dot');
+                dot.style.background = STEMS[name].color;
+                title.append(dot, STEMS[name].label);
+
+                const toggles = element('div', 'stem-buttons');
+                for (const [key, label] of [['muted', 'ミュート'], ['solo', 'ソロ']]) {
+                    const node = button(label, () => {
+                        audioPlayer.updateStem(name, { [key]: !stem[key] });
+                        node.classList.toggle('active', stem[key]);
+                        node.setAttribute('aria-pressed', stem[key]);
+                    });
+                    node.classList.toggle('active', stem[key]);
+                    node.setAttribute('aria-pressed', stem[key]);
+                    toggles.append(node);
+                }
+
+                const place = (change) => {
+                    audioPlayer.updateStem(name, change);
+                    highlight(sceneButtons, null);
+                };
+                const position = element('div', 'stem-position');
+                position.append(
+                    slider('角度', -180, 180, 1, stem.angle, (v) => `${Math.round(v)}°`, (angle) => place({ angle })),
+                    slider('高さ', -60, 60, 1, stem.height, (v) => `${v}°`, (height) => place({ height })),
+                    slider('距離', 0.5, 4, 0.1, stem.distance, (v) => `${v.toFixed(1)}m`, (distance) => place({ distance })),
+                );
+                row.append(
+                    title, toggles,
+                    slider('音量', 0, 1.5, 0.05, stem.volume, (v) => `${Math.round(v * 100)}%`,
+                        (volume) => audioPlayer.updateStem(name, { volume })),
+                    position,
+                );
+                return row;
+            }));
+        }
+
+        // 配置マップ: 中央が聴取者、上が正面
+        const map = $('spatial-map');
+        const mapCtx = map.getContext('2d');
+        const MAP_RANGE = 4.4;
+        let draggedStem = null;
+
+        function mapPoint(name) {
+            const { distance } = audioPlayer.settings.stems[name];
+            const angle = StemGraph.currentAngle(audioPlayer.settings, name, audioPlayer.renderTime) * Math.PI / 180;
+            const half = map.clientWidth / 2;
+            const radius = distance / MAP_RANGE * half;
+            return [half + Math.sin(angle) * radius, half - Math.cos(angle) * radius];
+        }
+
+        function drawSpatialMap() {
+            requestAnimationFrame(drawSpatialMap);
+            const size = map.clientWidth;
+            if (!size) return;
+            const scale = window.devicePixelRatio || 1;
+            if (map.width !== Math.round(size * scale)) {
+                map.width = map.height = Math.round(size * scale);
+            }
+            mapCtx.setTransform(scale, 0, 0, scale, 0, 0);
+            mapCtx.clearRect(0, 0, size, size);
+            const half = size / 2;
+            mapCtx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+            for (let meters = 1; meters <= 4; meters++) {
+                mapCtx.beginPath();
+                mapCtx.arc(half, half, meters / MAP_RANGE * half, 0, Math.PI * 2);
+                mapCtx.stroke();
+            }
+            // 聴取者 (三角の先端が正面)
+            mapCtx.fillStyle = '#f0f3ff';
+            mapCtx.beginPath();
+            mapCtx.arc(half, half, 8, 0, Math.PI * 2);
+            mapCtx.moveTo(half - 5, half - 7);
+            mapCtx.lineTo(half, half - 14);
+            mapCtx.lineTo(half + 5, half - 7);
+            mapCtx.fill();
+
+            mapCtx.font = "12px 'Noto Sans JP', sans-serif";
+            mapCtx.textAlign = 'center';
+            for (const name of audioPlayer.stemNames) {
+                const [x, y] = mapPoint(name);
+                mapCtx.globalAlpha = audioPlayer.settings.stems[name].muted ? 0.3 : 1;
+                mapCtx.fillStyle = STEMS[name].color;
+                mapCtx.beginPath();
+                mapCtx.arc(x, y, name === draggedStem ? 11 : 8, 0, Math.PI * 2);
+                mapCtx.fill();
+                mapCtx.fillStyle = '#f0f3ff';
+                mapCtx.fillText(STEMS[name].label, Math.min(Math.max(x, 32), size - 32), y < 24 ? y + 24 : y - 14);
+            }
+            mapCtx.globalAlpha = 1;
+        }
+
+        function pointerPosition(e) {
+            const box = map.getBoundingClientRect();
+            return [e.clientX - box.left, e.clientY - box.top];
+        }
+
+        map.onpointerdown = (e) => {
+            const [x, y] = pointerPosition(e);
+            const nearest = audioPlayer.stemNames
+                .map((name) => ({ name, d: Math.hypot(mapPoint(name)[0] - x, mapPoint(name)[1] - y) }))
+                .sort((a, b) => a.d - b.d)[0];
+            if (!nearest || nearest.d > 28) return;
+            draggedStem = nearest.name;
+            // 掴んだ音源は回転を止め、置いた場所に留まるようにする
+            audioPlayer.updateStem(draggedStem, { orbits: false });
+            map.setPointerCapture(e.pointerId);
+        };
+        map.onpointermove = (e) => {
+            if (!draggedStem) return;
+            const [x, y] = pointerPosition(e);
+            const half = map.clientWidth / 2;
+            const distance = Math.hypot(x - half, y - half) / half * MAP_RANGE;
+            audioPlayer.updateStem(draggedStem, {
+                angle: Math.atan2(x - half, half - y) * 180 / Math.PI,
+                distance: Math.min(Math.max(distance, 0.5), 4),
+            });
+        };
+        map.onpointerup = map.onpointercancel = () => {
+            if (!draggedStem) return;
+            draggedStem = null;
+            syncSpatialControls();
+        };
+
+        $('export-wav').onclick = async () => {
+            const node = $('export-wav');
+            node.disabled = true;
+            setStatus('spatial-status', 'WAVを書き出し中...');
+            try {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(await audioPlayer.exportWav());
+                const base = analysisResult.filename.replace(/\.[^.]+$/, '');
+                const suffix = audioPlayer.settings.enabled ? '-3d' : '';
+                link.download = `${base}-${activeRemix}${suffix}.wav`;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+                setStatus('spatial-status', `${link.download} を保存しました。`);
+            } catch (err) {
+                setStatus('spatial-status', `書き出しに失敗しました: ${err.message}`, true);
+            } finally {
+                node.disabled = false;
             }
         };
 
-        // Web Audio API の初期化 (最初のPlayクリック時に実行)
-        function initAudioContext() {
-            if (audioCtx) return;
-
-            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-            analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-
-            sourceNode = audioCtx.createMediaElementSource(audioPlayer);
-            sourceNode.connect(analyser);
-            analyser.connect(audioCtx.destination);
-
-            // ビジュアライザのキャンバスサイズを設定
-            resizeCanvas();
-            window.onresize = resizeCanvas;
-
-            // アニメーションループ開始
-            drawVisualizer();
-        }
+        window.addEventListener('resize', resizeCanvas);
 
         function resizeCanvas() {
             canvas.width = canvas.parentElement.offsetWidth;
@@ -979,8 +1462,9 @@
 
         // Web Audio API リアルタイム波形アニメーション描画
         function drawVisualizer() {
-            animationFrameId = requestAnimationFrame(drawVisualizer);
+            requestAnimationFrame(drawVisualizer);
 
+            const analyser = audioPlayer.analyser;
             const bufferLength = analyser.frequencyBinCount;
             const dataArray = new Uint8Array(bufferLength);
             analyser.getByteFrequencyData(dataArray);

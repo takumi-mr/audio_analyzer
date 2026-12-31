@@ -38,10 +38,9 @@ class SourceSeparatorFilter(IAudioFilter):
             self._separator = demucs.api.Separator(model=self.model_name, device=device)
             print("[Filter: SourceSeparator] モデルのロードが完了しました。")
 
-        # 2. 入力信号(モノラル)を2チャンネル(ステレオ)のPyTorchテンソルに変換
-        # shape: (samples,) -> (2, samples)
-        wav_tensor = torch.from_numpy(signal.data).float()
-        wav_tensor = wav_tensor.unsqueeze(0).repeat(2, 1)
+        # 2. 入力信号を2チャンネル(ステレオ)のPyTorchテンソルに変換
+        # ステレオ音源は定位を保ったまま分離し、モノラルは左右に複製する
+        wav_tensor = torch.from_numpy(signal.as_stereo()).float()
 
         # 3. Demucsで音源分離を実行
         # separate_tensorは自動的に内部でリサンプリングを実行して分離処理を行います
@@ -50,7 +49,7 @@ class SourceSeparatorFilter(IAudioFilter):
             wav_tensor, sr=signal.sample_rate
         )
 
-        # 4. 各ステムをモノラル化し、元のサンプリング周波数にリサンプリングしてAudioSignalとして格納
+        # 4. 各ステムを元のサンプリング周波数にリサンプリングしてAudioSignalとして格納
         # Demucsのデフォルトの出力stem: "vocals", "drums", "bass", "other"
         # 互換性のため "vocals" は "vocal" としてキーを設定します
         stem_key_map = {
@@ -65,24 +64,22 @@ class SourceSeparatorFilter(IAudioFilter):
 
         for stem_name, output_key in stem_key_map.items():
             if stem_name in separated:
-                # 2チャンネルから平均を取ってモノラルに戻す (shape: (samples,))
-                stem_tensor = separated[stem_name]
-                stem_mono = stem_tensor.mean(dim=0).cpu().numpy()
+                stem_stereo = separated[stem_name].cpu().numpy()
 
                 # 元のサンプリング周波数にリサンプリング
                 if demucs_sr != target_sr:
-                    stem_resampled = librosa.resample(
-                        stem_mono, orig_sr=demucs_sr, target_sr=target_sr
+                    stem_stereo = librosa.resample(
+                        stem_stereo, orig_sr=demucs_sr, target_sr=target_sr
                     )
-                else:
-                    stem_resampled = stem_mono
+                stem_stereo = stem_stereo.astype(np.float32)
 
                 # AudioSignalオブジェクトを作成して追加
-                duration = len(stem_resampled) / target_sr
+                duration = stem_stereo.shape[1] / target_sr
                 result_signals[output_key] = AudioSignal(
-                    data=stem_resampled.astype(np.float32),
+                    data=stem_stereo.mean(axis=0),
                     sample_rate=target_sr,
                     duration_sec=duration,
+                    stereo=stem_stereo,
                 )
                 print(
                     f"[Filter: SourceSeparator] 分離完了: '{output_key}' (長さ: {duration:.2f}秒)"

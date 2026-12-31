@@ -3,10 +3,12 @@
     "venv": ".venv",
     "include": [
         "analyzer",
+        "effect",
         "model",
         "reader",
         "writer",
         "main.py",
+        "remix.py",
         "server.py",
         "tests",
         "benchmarks"
