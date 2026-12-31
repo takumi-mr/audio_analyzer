@@ -196,8 +196,8 @@ class KeyDetectionStrategy(IAnalysisStrategy):
     ) -> dict[str, Any]:
         # 1. 最適な和声シグナルの選定（低音、中高音、全体の3層）
         y_bass: np.ndarray | None = None
-        y_treble: np.ndarray | None = None
-        y_full: np.ndarray | None = None
+        y_treble: np.ndarray
+        y_full: np.ndarray
         sr: int = 22050
 
         has_bass = "target_bass" in signals and len(signals["target_bass"].data) > 0
@@ -208,7 +208,8 @@ class KeyDetectionStrategy(IAnalysisStrategy):
             print(
                 "[Strategy: Key] 分離信号 ('target_bass', 'target_other', 'target_vocal') から低音と和声・旋律を統合してキーを推定します。"
             )
-            y_bass = signals["target_bass"].data
+            bass_data = signals["target_bass"].data
+            y_bass = bass_data
             sr = signals["target_bass"].sample_rate
             if has_vocal:
                 min_len_tr = min(
@@ -221,8 +222,8 @@ class KeyDetectionStrategy(IAnalysisStrategy):
             else:
                 y_treble = signals["target_other"].data
 
-            min_len = min(len(y_bass), len(y_treble))
-            y_full = y_treble[:min_len] + y_bass[:min_len]
+            min_len = min(len(bass_data), len(y_treble))
+            y_full = y_treble[:min_len] + bass_data[:min_len]
         elif "target" in signals and len(signals["target"].data) > 0:
             print("[Strategy: Key] 解析対象として 'target' シグナルを採用しました。")
             y_full = signals["target"].data
