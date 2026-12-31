@@ -66,6 +66,12 @@ def main(cli_args: list[str] | None = None) -> None:
         help="コード認識エンジン (hybrid: BTC Transformer + YIN [推奨], btc: BTC単体, heuristic: ルールベースHMM)",
     )
     parser.add_argument(
+        "--genre-engine",
+        choices=["auto", "ast", "heuristic"],
+        default="auto",
+        help="ジャンル推定エンジン (auto: 学習済みASTを試し不可ならルールベース, ast: AST固定, heuristic: ルールベース固定)",
+    )
+    parser.add_argument(
         "-r",
         "--reference",
         help="類似度計算(similarity)時に比較対象とする参照音声ファイルパス",
@@ -123,7 +129,7 @@ def main(cli_args: list[str] | None = None) -> None:
         "chord-btc": BTCChordEstimationStrategy,
         "chorus": ChorusDetectionStrategy,
         "chorus-beat-ssm": ChorusDetectionBeatSSMStrategy,
-        "genre": GenreClassificationStrategy,
+        "genre": lambda: GenreClassificationStrategy(engine=args.genre_engine),
     }
 
     selected_keys = list(args.strategies)

@@ -1,20 +1,28 @@
+import json
 import os
+import re
 import shutil
+import threading
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
+import soundfile as sf
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 # コア解析コンポーネントのインポート
 from analyzer.AudioAnalyzer import AudioAnalyzer
 from analyzer.filter.BandSplitterFilter import BandSplitterFilter
 from analyzer.filter.CompressorFilter import CompressorFilter
+from analyzer.filter.FastStemFilter import FastStemFilter
 from analyzer.filter.HermonicSeparationFilter import HarmonicSeparationFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
+from analyzer.filter.StemExportFilter import StemExportFilter, write_stems
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
@@ -26,11 +34,14 @@ from analyzer.strategy.ChorusDetectionVocalStrategy import ChorusDetectionVocalS
 from analyzer.strategy.GenreClassificationStrategy import GenreClassificationStrategy
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
+from effect.GenreTransformer import GenreTransformer
+from effect.presets import PRESETS
 from reader.LibrosaAudioReader import LibrosaAudioReader
 from writer.IResultWriter import IResultWriter
 
 UPLOAD_DIR = os.path.abspath("temp_uploads")
 TEMPLATES_DIR = os.path.abspath("templates")
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(TEMPLATES_DIR, exist_ok=True)
 
@@ -58,6 +69,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 class InMemoryResultWriter(IResultWriter):
@@ -82,9 +94,129 @@ def read_index():
         return f.read()
 
 
+# ---------------------------------------------------------------- トラック保存領域
+# temp_uploads/<track_id>/analysis.json
+# temp_uploads/<track_id>/<variant>/<stem>.flac   variant は original または dance-100 等
+
+_NAME = re.compile(r"[A-Za-z0-9-]+")
+_render_lock = threading.Lock()
+
+
+def _track_dir(track_id: str) -> str:
+    # URL由来の値をパスに使うため、区切り文字を含む名前は受け付けない
+    if not _NAME.fullmatch(track_id):
+        raise HTTPException(status_code=404, detail="Track not found")
+    return os.path.join(UPLOAD_DIR, track_id)
+
+
+def _variant_dir(track_id: str, variant: str) -> str:
+    if not _NAME.fullmatch(variant):
+        raise HTTPException(status_code=404, detail="Variant not found")
+    return os.path.join(_track_dir(track_id), variant)
+
+
+def _analysis_path(track_id: str) -> str:
+    os.makedirs(_track_dir(track_id), exist_ok=True)
+    return os.path.join(_track_dir(track_id), "analysis.json")
+
+
+def _stem_urls(track_id: str, variant: str, names: list[str]) -> dict[str, str]:
+    return {n: f"/api/tracks/{track_id}/{variant}/{n}.flac" for n in names}
+
+
+class RemixRequest(BaseModel):
+    genre: str
+    intensity: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+@app.get("/api/genres")
+def list_genre_presets() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": p.id,
+            "label": p.label,
+            "description": p.description,
+            "target_bpm": p.target_bpm,
+        }
+        for p in PRESETS.values()
+    ]
+
+
+@app.post("/api/tracks/{track_id}/remix")
+def remix_track(track_id: str, request: RemixRequest) -> dict[str, Any]:
+    """解析済みトラックを別ジャンル風に変換し、ステムのURLを返す"""
+    if request.genre not in PRESETS:
+        raise HTTPException(status_code=400, detail=f"Unknown genre: {request.genre}")
+    source_dir = _variant_dir(track_id, "original")
+    if not os.path.isdir(source_dir):
+        raise HTTPException(status_code=404, detail="Track not found")
+
+    variant = f"{request.genre}-{round(request.intensity * 100)}"
+    out_dir = _variant_dir(track_id, variant)
+    meta_path = os.path.join(out_dir, "remix.json")
+
+    # 変換はメモリとCPUを多く使うため同時に1件だけ実行する
+    with _render_lock:
+        if not os.path.exists(meta_path):
+            with open(
+                os.path.join(_track_dir(track_id), "analysis.json"), encoding="utf-8"
+            ) as f:
+                analysis = json.load(f)
+            stems, sample_rate = {}, 44100
+            for name in analysis["stems"]:
+                data, sample_rate = sf.read(
+                    os.path.join(source_dir, f"{name}.flac"), dtype="float32"
+                )
+                stems[name] = data.T
+            try:
+                result = GenreTransformer().transform(
+                    stems,
+                    sample_rate,
+                    request.genre,
+                    chords=analysis.get("chords"),
+                    chorus_sections=analysis.get("chorus_sections_beat_ssm"),
+                    tempo_bpm=analysis.get("tempo_bpm"),
+                    intensity=request.intensity,
+                )
+            except Exception as e:
+                import traceback
+
+                traceback.print_exc()
+                raise HTTPException(status_code=500, detail=f"Remix error: {e}") from e
+            write_stems(result.stems, sample_rate, out_dir)
+            # 完了の印を兼ねるため、ステムを書き終えてから保存する
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "variant": variant,
+                        "genre": request.genre,
+                        "label": PRESETS[request.genre].label,
+                        "tempo_bpm": result.tempo_bpm,
+                        "time_ratio": result.time_ratio,
+                        "stems": _stem_urls(track_id, variant, list(result.stems)),
+                    },
+                    f,
+                    ensure_ascii=False,
+                )
+    with open(meta_path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+@app.get("/api/tracks/{track_id}/{variant}/{stem}.flac")
+def get_stem(track_id: str, variant: str, stem: str):
+    if not _NAME.fullmatch(stem):
+        raise HTTPException(status_code=404, detail="Stem not found")
+    path = os.path.join(_variant_dir(track_id, variant), f"{stem}.flac")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="Stem not found")
+    return FileResponse(path, media_type="audio/flac")
+
+
 @app.post("/api/analyze")
-async def analyze_audio(
-    file: UploadFile = File(...), chord_engine: str | None = "hybrid"
+def analyze_audio(
+    file: UploadFile = File(...),
+    chord_engine: str | None = "hybrid",
+    separation: Literal["demucs", "fast"] = "demucs",
 ):
     filename = file.filename or "uploaded_file"
     # 1. サポートフォーマットの検証
@@ -93,7 +225,8 @@ async def analyze_audio(
         raise HTTPException(status_code=400, detail=f"Unsupported file format: {ext}")
 
     # 2. 一時保存用のファイルを作成
-    unique_filename = f"{uuid.uuid4()}{ext}"
+    track_id = str(uuid.uuid4())
+    unique_filename = f"{track_id}{ext}"
     temp_path = os.path.join(UPLOAD_DIR, unique_filename)
 
     try:
@@ -110,8 +243,10 @@ async def analyze_audio(
         mem_writer = InMemoryResultWriter()
 
         # 音源分離およびドラムアタック強調前処理フィルター
+        stem_export = StemExportFilter(_variant_dir(track_id, "original"))
         filters: list[IAudioFilter] = [
-            SourceSeparatorFilter(target_key="target"),
+            FastStemFilter() if separation == "fast" else SourceSeparatorFilter(),
+            stem_export,
             BandSplitterFilter(target_key="target_drums", cutoff_hz=150.0),
             CompressorFilter(target_key="target_drums_low", threshold=0.2, ratio=3.0),
             HarmonicSeparationFilter(),
@@ -141,6 +276,10 @@ async def analyze_audio(
         result_data = dict(mem_writer.result)
         result_data["audio_url"] = f"/api/audio/{unique_filename}"
         result_data["filename"] = filename
+        result_data["track_id"] = track_id
+        result_data["stems"] = _stem_urls(track_id, "original", stem_export.stem_names)
+        with open(_analysis_path(track_id), "w", encoding="utf-8") as f:
+            json.dump(result_data, f, ensure_ascii=False)
 
         return result_data
 
@@ -153,6 +292,7 @@ async def analyze_audio(
                 os.remove(temp_path)
             except Exception:
                 pass
+        shutil.rmtree(_track_dir(track_id), ignore_errors=True)
         raise HTTPException(
             status_code=500, detail=f"Analysis pipeline error: {e!s}"
         ) from e

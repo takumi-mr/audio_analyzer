@@ -400,4 +400,5 @@ class KeyDetectionStrategy(IAnalysisStrategy):
             "key_tonic": best_key,
             "key_scale": best_mode,
             "confidence": round(float(confidence), 3),
+            "key_confidence": round(float(confidence), 3),
         }

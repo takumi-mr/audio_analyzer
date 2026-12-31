@@ -1,0 +1,78 @@
+import argparse
+import sys
+
+import soundfile as sf
+
+from analyzer.filter.FastStemFilter import FastStemFilter
+from analyzer.filter.StemExportFilter import STEM_KEYS
+from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
+from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
+    ChorusDetectionBeatSSMStrategy,
+)
+from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
+from effect.GenreTransformer import GenreTransformer
+from effect.presets import PRESETS
+from reader.LibrosaAudioReader import LibrosaAudioReader
+
+
+def main(cli_args: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="楽曲を別ジャンル風にリミックスする")
+    parser.add_argument("-i", "--input", required=True, help="入力音声ファイル")
+    parser.add_argument("-o", "--output", default="remix.wav", help="出力WAV/FLAC")
+    parser.add_argument(
+        "-g",
+        "--genre",
+        required=True,
+        choices=list(PRESETS),
+        help=" / ".join(f"{p.id}: {p.description}" for p in PRESETS.values()),
+    )
+    parser.add_argument(
+        "--intensity", type=float, default=1.0, help="変換の強さ 0.0〜1.0"
+    )
+    parser.add_argument(
+        "--no-separation",
+        action="store_true",
+        help="Demucsの代わりに軽量な簡易ステム分割を使う (歌は伴奏と一体のまま)",
+    )
+    parser.add_argument(
+        "--chord-engine", choices=["hybrid", "btc", "heuristic"], default="hybrid"
+    )
+    args = parser.parse_args(cli_args)
+    if not 0.0 <= args.intensity <= 1.0:
+        parser.error("--intensity は 0.0〜1.0 で指定してください")
+
+    try:
+        signals = {"target": LibrosaAudioReader().read(args.input)}
+        if args.no_separation:
+            signals = FastStemFilter().apply(signals)
+        else:
+            from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
+
+            signals = SourceSeparatorFilter().apply(signals)
+
+        beat = SimpleBeatStrategy().analyze(signals)
+        info = {**beat}
+        info.update(ChordEstimationStrategy(args.chord_engine).analyze(signals, info))
+        info.update(ChorusDetectionBeatSSMStrategy().analyze(signals, info))
+        result = GenreTransformer().transform(
+            {
+                name: signals[f"target_{key}"].as_stereo()
+                for key, name in STEM_KEYS.items()
+                if f"target_{key}" in signals
+            },
+            signals["target"].sample_rate,
+            args.genre,
+            chords=info.get("chords"),
+            chorus_sections=info.get("chorus_sections_beat_ssm"),
+            tempo_bpm=beat.get("tempo_bpm"),
+            intensity=args.intensity,
+        )
+        sf.write(args.output, sum(result.stems.values()).T, result.sample_rate)  # type: ignore[union-attr]
+    except Exception as e:
+        print(f"Error: 変換中にエラーが発生しました: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"\n>>> {args.output} に書き出しました ({result.tempo_bpm} BPM)")
+
+
+if __name__ == "__main__":
+    main()
