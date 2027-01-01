@@ -28,8 +28,8 @@ from analyzer.strategy.ChordEstimationStrategy import (
     DEFAULT_BASS_WEIGHT,
     ChordEstimationStrategy,
 )
-from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
-    ChorusDetectionBeatSSMStrategy,
+from analyzer.strategy.ChorusDetectionRepeatStrategy import (
+    ChorusDetectionRepeatStrategy,
 )
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
@@ -517,7 +517,7 @@ def run_benchmark(
             ChordEstimationStrategy(engine=chord_engine, bass_weight=chord_bass_weight)
         )
     if "chorus" in strategies_to_eval:
-        strategy_instances.append(ChorusDetectionBeatSSMStrategy())
+        strategy_instances.append(ChorusDetectionRepeatStrategy())
 
     all_results = []
     print("\n=======================================================")
@@ -613,7 +613,7 @@ def run_benchmark(
         # 4. サビ評価
         if "chorus" in strategies_to_eval and "chorus" in item:
             pred_chorus = pred.get(
-                "chorus_sections_beat_ssm", pred.get("chorus_sections", [])
+                "chorus_sections_repeat", pred.get("chorus_sections", [])
             )
             ch_res = evaluate_chorus(item["chorus"], pred_chorus)
             item_scores["chorus"] = ch_res

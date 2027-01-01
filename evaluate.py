@@ -32,8 +32,8 @@ from analyzer.strategy.ChordEstimationStrategy import (
     DEFAULT_BASS_WEIGHT,
     ChordEstimationStrategy,
 )
-from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
-    ChorusDetectionBeatSSMStrategy,
+from analyzer.strategy.ChorusDetectionRepeatStrategy import (
+    ChorusDetectionRepeatStrategy,
 )
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
@@ -155,11 +155,11 @@ def analyze_song(
         )
         context = {**beat, **chord}
         key = run(f"{tag}/key", KeyDetectionStrategy(), context) if with_key else {}
-        chorus = run(f"{tag}/chorus", ChorusDetectionBeatSSMStrategy(), context)
+        chorus = run(f"{tag}/chorus", ChorusDetectionRepeatStrategy(), context)
         return {
             "key": key.get("estimated_key"),
             "chords": chord.get("chords"),
-            "chorus": chorus.get("chorus_sections_beat_ssm"),
+            "chorus": chorus.get("chorus_sections_repeat"),
         }
 
     beat = run("librosa/beat", SimpleBeatStrategy(), {})
@@ -458,6 +458,7 @@ def analyze_folder(
         "chord_engine": args.chord_engine,
         # 既定値が変わっても、別の重みで解析した結果を再利用しないように記録する
         "chord_bass_weight": args.chord_bass_weight,
+        "chorus": "repeat",
     }
 
     def done(name: str) -> bool:

@@ -696,7 +696,10 @@
             <div class="card" style="grid-column: 1 / -1; padding: 1.2rem 1.5rem;">
                 <div class="card-label" style="margin-bottom: 0.8rem;">Chorus Detection Method</div>
                 <div style="display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center;">
-                    <button id="btn-method-rms" class="method-btn active" onclick="switchChorusMethod('rms')">
+                    <button id="btn-method-repeat" class="method-btn active" onclick="switchChorusMethod('repeat')">
+                        🔁 Repeated Sections
+                    </button>
+                    <button id="btn-method-rms" class="method-btn" onclick="switchChorusMethod('rms')">
                         🎚 RMS + Centroid
                     </button>
                     <button id="btn-method-vocal" class="method-btn" onclick="switchChorusMethod('vocal')">
@@ -937,7 +940,7 @@
 
             // 手法パネルの初期表示
             renderMethodInfo(data);
-            switchChorusMethod('beat_ssm');
+            switchChorusMethod('repeat');
 
             renderGenreAnalysis(data);
             initStudio();
@@ -993,11 +996,11 @@
         }
 
         // サビ検出手法選択状態（グローバルスコープ）
-        let activeChorusMethod = 'rms';
+        let activeChorusMethod = 'repeat';
 
         function switchChorusMethod(method) {
             activeChorusMethod = method;
-            ['rms', 'vocal', 'ssm', 'beat_ssm'].forEach(m => {
+            ['repeat', 'rms', 'vocal', 'ssm', 'beat_ssm'].forEach(m => {
                 document.getElementById(`btn-method-${m}`).classList.toggle('active', m === method);
             });
             if (analysisResult) renderMethodInfo(analysisResult);

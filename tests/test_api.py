@@ -62,6 +62,7 @@ class TestAPI(unittest.TestCase):
         self.assertIn("chorus_sections_vocal", result)
         self.assertIn("chorus_sections_ssm", result)
         self.assertIn("chorus_sections_beat_ssm", result)
+        self.assertIn("chorus_sections_repeat", result)
         self.assertIn("audio_url", result)
         self.assertEqual(result["filename"], "test.wav")
 

@@ -19,6 +19,9 @@ from analyzer.strategy.ChordEstimationStrategy import (
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
+from analyzer.strategy.ChorusDetectionRepeatStrategy import (
+    ChorusDetectionRepeatStrategy,
+)
 from analyzer.strategy.ChorusDetectionStrategy import ChorusDetectionStrategy
 from analyzer.strategy.GenreClassificationStrategy import GenreClassificationStrategy
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
@@ -57,6 +60,7 @@ def main(cli_args: list[str] | None = None) -> None:
             "chord-btc",
             "chorus",
             "chorus-beat-ssm",
+            "chorus-repeat",
             "genre",
             "similarity",
             "all",
@@ -158,19 +162,27 @@ def main(cli_args: list[str] | None = None) -> None:
         "chord-btc": BTCChordEstimationStrategy,
         "chorus": ChorusDetectionStrategy,
         "chorus-beat-ssm": ChorusDetectionBeatSSMStrategy,
+        "chorus-repeat": ChorusDetectionRepeatStrategy,
         "genre": lambda: GenreClassificationStrategy(engine=args.genre_engine),
     }
 
     selected_keys = list(args.strategies)
     if "all" in selected_keys:
         # similarity 以外のすべてを有効化 (chord を key より前に実行して理論連携)
-        selected_keys = ["beat", "chord", "key", "chorus-beat-ssm", "genre"]
+        selected_keys = ["beat", "chord", "key", "chorus-repeat", "genre"]
 
     # 重複排除（順序保持）
     seen: set = set()
     selected_keys = [k for k in selected_keys if not (k in seen or seen.add(k))]
 
-    uses_beats = {"beat", "sliding-beat", "chord", "chord-btc", "chorus-beat-ssm"}
+    uses_beats = {
+        "beat",
+        "sliding-beat",
+        "chord",
+        "chord-btc",
+        "chorus-beat-ssm",
+        "chorus-repeat",
+    }
     if args.beat_engine == "beat_this" and uses_beats & set(selected_keys):
         # 拍を共有するため必ず最初に実行する
         selected_keys = ["beat", *(k for k in selected_keys if k != "beat")]
