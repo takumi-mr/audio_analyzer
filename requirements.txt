@@ -7,6 +7,10 @@ torchvision
 torchaudio
 demucs
 transformers
+beat-this>=1.1.0
+nnAudio>=0.3.3
+einops
+safetensors
 pydantic>=2
 fastapi
 uvicorn

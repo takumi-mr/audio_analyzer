@@ -5,6 +5,7 @@ import numpy as np
 import scipy.ndimage
 import scipy.signal
 
+from analyzer.beat_grid import shared_beats, shared_downbeats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
@@ -76,11 +77,15 @@ class ChorusDetectionBeatSSMStrategy(IAnalysisStrategy):
 
         try:
             # 2. ビートトラッキング
-            y_rhythm = y_drums + y_bass if "target_drums" in signals else y_full
-            onset_env = librosa.onset.onset_strength(y=y_rhythm, sr=sr)
-            _, beat_frames = librosa.beat.beat_track(
-                onset_envelope=onset_env, sr=sr, start_bpm=100.0
-            )
+            beats = shared_beats(params)
+            if beats is not None:
+                beat_frames = librosa.time_to_frames(beats, sr=sr)
+            else:
+                y_rhythm = y_drums + y_bass if "target_drums" in signals else y_full
+                onset_env = librosa.onset.onset_strength(y=y_rhythm, sr=sr)
+                _, beat_frames = librosa.beat.beat_track(
+                    onset_envelope=onset_env, sr=sr, start_bpm=100.0
+                )
 
             if not isinstance(beat_frames, np.ndarray):
                 beat_frames = np.array(beat_frames)
@@ -292,7 +297,7 @@ class ChorusDetectionBeatSSMStrategy(IAnalysisStrategy):
 
             # 10. Foote Novelty Checkerboard Kernel によるセクション・小節境界スナップ (BPM連動適応窓)
             final_sections = self._snap_to_section_boundaries(
-                merged_sections, beat_times, X
+                merged_sections, beat_times, X, downbeats=shared_downbeats(params)
             )
 
             return {
@@ -473,6 +478,7 @@ class ChorusDetectionBeatSSMStrategy(IAnalysisStrategy):
         beat_times: np.ndarray,
         X: np.ndarray,
         max_tol: float | None = None,
+        downbeats: np.ndarray | None = None,
     ) -> list[dict[str, float]]:
         """
         Foote Novelty カーブのピーク（セクション境界）および音楽的小節境界（4拍周期）へ
@@ -500,9 +506,12 @@ class ChorusDetectionBeatSSMStrategy(IAnalysisStrategy):
         pks, _ = scipy.signal.find_peaks(nov, prominence=0.10, distance=2)
         foote_boundaries = [float(beat_times[p]) for p in pks if p < len(beat_times)]
 
-        # 4拍（1小節）周期の候補
-        bar_boundaries = [float(beat_times[b]) for b in range(0, n_beats, 4)]
-        if n_beats > 5:
+        # 小節頭が検出済みならそれを、なければ4拍（1小節）周期を候補にする
+        if downbeats is not None:
+            bar_boundaries = [float(t) for t in downbeats]
+        else:
+            bar_boundaries = [float(beat_times[b]) for b in range(0, n_beats, 4)]
+        if downbeats is None and n_beats > 5:
             bar_boundaries += [float(beat_times[b]) for b in range(1, n_beats, 4)]
 
         candidate_boundaries = sorted(list(set(foote_boundaries + bar_boundaries)))

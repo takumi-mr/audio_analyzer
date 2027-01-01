@@ -5,6 +5,7 @@ import soundfile as sf
 
 from analyzer.filter.FastStemFilter import FastStemFilter
 from analyzer.filter.StemExportFilter import STEM_KEYS
+from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
@@ -37,6 +38,12 @@ def main(cli_args: list[str] | None = None) -> None:
     parser.add_argument(
         "--chord-engine", choices=["hybrid", "btc", "heuristic"], default="hybrid"
     )
+    parser.add_argument(
+        "--beat-engine",
+        choices=["librosa", "beat_this"],
+        default="librosa",
+        help="拍の検出方式 (beat_this: 学習済みモデル。小節頭も使う)",
+    )
     args = parser.parse_args(cli_args)
     if not 0.0 <= args.intensity <= 1.0:
         parser.error("--intensity は 0.0〜1.0 で指定してください")
@@ -50,7 +57,12 @@ def main(cli_args: list[str] | None = None) -> None:
 
             signals = SourceSeparatorFilter().apply(signals)
 
-        beat = SimpleBeatStrategy().analyze(signals)
+        tracker = (
+            BeatThisStrategy()
+            if args.beat_engine == "beat_this"
+            else SimpleBeatStrategy()
+        )
+        beat = tracker.analyze(signals)
         info = {**beat}
         info.update(ChordEstimationStrategy(args.chord_engine).analyze(signals, info))
         info.update(ChorusDetectionBeatSSMStrategy().analyze(signals, info))
@@ -66,6 +78,8 @@ def main(cli_args: list[str] | None = None) -> None:
             chorus_sections=info.get("chorus_sections_beat_ssm"),
             tempo_bpm=beat.get("tempo_bpm"),
             intensity=args.intensity,
+            beat_times=beat.get("beat_times"),
+            downbeat_times=beat.get("downbeat_times"),
         )
         sf.write(args.output, sum(result.stems.values()).T, result.sample_rate)  # type: ignore[union-attr]
     except Exception as e:

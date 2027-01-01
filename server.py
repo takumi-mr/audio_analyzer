@@ -24,6 +24,7 @@ from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
 from analyzer.filter.StemExportFilter import StemExportFilter, write_stems
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
@@ -34,6 +35,7 @@ from analyzer.strategy.ChorusDetectionVocalStrategy import ChorusDetectionVocalS
 from analyzer.strategy.GenreClassificationStrategy import GenreClassificationStrategy
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
+from analyzer.strategy.SKeyStrategy import SKeyStrategy
 from effect.GenreTransformer import GenreTransformer
 from effect.presets import PRESETS
 from reader.LibrosaAudioReader import LibrosaAudioReader
@@ -177,6 +179,8 @@ def remix_track(track_id: str, request: RemixRequest) -> dict[str, Any]:
                     chorus_sections=analysis.get("chorus_sections_beat_ssm"),
                     tempo_bpm=analysis.get("tempo_bpm"),
                     intensity=request.intensity,
+                    beat_times=analysis.get("beat_times"),
+                    downbeat_times=analysis.get("downbeat_times"),
                 )
             except Exception as e:
                 import traceback
@@ -217,6 +221,8 @@ def analyze_audio(
     file: UploadFile = File(...),
     chord_engine: str | None = "hybrid",
     separation: Literal["demucs", "fast"] = "demucs",
+    beat_engine: Literal["librosa", "beat_this"] = "librosa",
+    key_engine: Literal["rules", "skey"] = "rules",
 ):
     filename = file.filename or "uploaded_file"
     # 1. サポートフォーマットの検証
@@ -261,9 +267,9 @@ def analyze_audio(
         # 全ての解析戦略を一括実行 (process_multi で読込・分離が1回のみ)
         # サビ検出は3手法を並走させ、比較できるようにする
         strategies: list[IAnalysisStrategy] = [
-            SimpleBeatStrategy(),
+            BeatThisStrategy() if beat_engine == "beat_this" else SimpleBeatStrategy(),
             ChordEstimationStrategy(engine=chord_engine or "hybrid"),
-            KeyDetectionStrategy(),
+            SKeyStrategy() if key_engine == "skey" else KeyDetectionStrategy(),
             ChorusDetectionStrategy(),  # 手法A: RMS + スペクトル重心
             ChorusDetectionVocalStrategy(),  # 手法B: ボーカル分離 + 適応閾値
             ChorusDetectionSSMStrategy(),  # 手法C: 自己類似行列(SSM)構造解析

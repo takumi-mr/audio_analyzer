@@ -228,3 +228,7 @@ temp_uploads/**
 *.bin
 *.onnx
 model/btc/*.pt
+
+# evaluate.py の曲フォルダと出力
+/songs/
+/eval_out/

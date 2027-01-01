@@ -4,6 +4,7 @@ import librosa
 import numpy as np
 import torch
 
+from analyzer.beat_grid import shared_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 from model.btc.btc_loader import load_btc_model
@@ -140,14 +141,16 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
             beat_audio = y_orig
             beat_sr = orig_sr
 
-        tempo, beat_frames = librosa.beat.beat_track(
-            y=beat_audio, sr=beat_sr, hop_length=hop_length_beat, start_bpm=100.0
-        )
-        if not isinstance(beat_frames, np.ndarray):
-            beat_frames = np.array(beat_frames)
-        beat_times = librosa.frames_to_time(
-            beat_frames, sr=beat_sr, hop_length=hop_length_beat
-        )
+        beat_times = shared_beats(params)
+        if beat_times is not None:
+            tempo = tempo_from_beats(beat_times)
+        else:
+            tempo, beat_frames = librosa.beat.beat_track(
+                y=beat_audio, sr=beat_sr, hop_length=hop_length_beat, start_bpm=100.0
+            )
+            beat_times = librosa.frames_to_time(
+                np.asarray(beat_frames), sr=beat_sr, hop_length=hop_length_beat
+            )
         n_beats = len(beat_times)
 
         # 3. BTC 特徴量抽出 (22,050Hz, 10秒チャンク CQT: 144 bins / 24 bins/oct / hop 2048)
@@ -391,8 +394,6 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
 
         return {
             "status": "success",
-            "tempo": round(
-                float(tempo[0]) if isinstance(tempo, np.ndarray) else float(tempo), 1
-            ),
+            "tempo": round(float(np.atleast_1d(tempo)[0]), 1),
             "chords": chords_sequence,
         }

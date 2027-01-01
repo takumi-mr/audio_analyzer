@@ -1,0 +1,6 @@
+# evaluate.py --songformer を使う場合だけ必要
+muq
+ema-pytorch
+loguru
+omegaconf
+x-transformers

@@ -5,6 +5,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from analyzer.beat_grid import shared_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
@@ -283,9 +284,14 @@ class ChordEstimationStrategy(IAnalysisStrategy):
             beat_audio = signal.data
             beat_sr = sr
 
-        tempo, beat_frames = librosa.beat.beat_track(
-            y=beat_audio, sr=beat_sr, hop_length=hop_length, start_bpm=100.0
-        )
+        beats = shared_beats(params)
+        if beats is not None:
+            tempo = tempo_from_beats(beats)
+            beat_frames = librosa.time_to_frames(beats, sr=sr, hop_length=hop_length)
+        else:
+            tempo, beat_frames = librosa.beat.beat_track(
+                y=beat_audio, sr=beat_sr, hop_length=hop_length, start_bpm=100.0
+            )
         if not isinstance(beat_frames, np.ndarray):
             beat_frames = np.array(beat_frames)
 
@@ -807,8 +813,6 @@ class ChordEstimationStrategy(IAnalysisStrategy):
 
         return {
             "status": "success",
-            "tempo": round(
-                float(tempo[0]) if isinstance(tempo, np.ndarray) else float(tempo), 1
-            ),
+            "tempo": round(float(np.atleast_1d(tempo)[0]), 1),
             "chords": chords_sequence,
         }

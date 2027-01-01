@@ -91,6 +91,8 @@ class GenreTransformer:
         chorus_sections: list[dict[str, float]] | None = None,
         tempo_bpm: float | None = None,
         intensity: float = 1.0,
+        beat_times: list[float] | None = None,
+        downbeat_times: list[float] | None = None,
     ) -> TransformResult:
         preset = PRESETS.get(genre)
         if preset is None:
@@ -109,8 +111,8 @@ class GenreTransformer:
         chords = chords or []
 
         # 1. 拍の検出とテンポ変更
-        beats = self._track_beats(stems, sample_rate, tempo_bpm)
-        beats = self._align_to_bar(beats, stems, sample_rate, chords)
+        beats = self._track_beats(stems, sample_rate, tempo_bpm, beat_times)
+        beats = self._align_to_bar(beats, stems, sample_rate, chords, downbeat_times)
         beats, rate = self._plan_tempo(beats, preset, intensity)
         if abs(rate - 1.0) > 0.005:
             print(f"[Effect: Genre] テンポを {rate:.3f} 倍に変更中...")
@@ -171,7 +173,10 @@ class GenreTransformer:
 
     @staticmethod
     def _track_beats(
-        stems: dict[str, np.ndarray], sr: int, tempo_bpm: float | None
+        stems: dict[str, np.ndarray],
+        sr: int,
+        tempo_bpm: float | None,
+        beat_times: list[float] | None = None,
     ) -> np.ndarray:
         """拍の時刻列を曲全体に渡って返す。検出できない場合は等間隔の拍を仮定する"""
         rhythm = [stems[k] for k in ("drums", "bass") if k in stems]
@@ -180,11 +185,14 @@ class GenreTransformer:
         duration = len(mono) / sr
         guess = tempo_bpm if tempo_bpm and 30 < tempo_bpm < 300 else 110.0
 
-        onset = librosa.onset.onset_strength(y=mono, sr=sr)
-        _, beats = librosa.beat.beat_track(
-            onset_envelope=onset, sr=sr, start_bpm=guess, units="time"
-        )
-        beats = np.asarray(beats, dtype=float)
+        if beat_times and len(beat_times) >= 8:
+            beats = np.asarray(beat_times, dtype=float)
+        else:
+            onset = librosa.onset.onset_strength(y=mono, sr=sr)
+            _, beats = librosa.beat.beat_track(
+                onset_envelope=onset, sr=sr, start_bpm=guess, units="time"
+            )
+            beats = np.asarray(beats, dtype=float)
         if len(beats) < 8:
             return np.arange(0, max(duration, 4 * 60 / guess), 60 / guess)
 
@@ -204,15 +212,23 @@ class GenreTransformer:
         stems: dict[str, np.ndarray],
         sr: int,
         chords: list[dict[str, Any]],
+        downbeat_times: list[float] | None = None,
     ) -> np.ndarray:
-        """コードチェンジと低域の強さから小節頭の位相を推定し、小節頭から始まる拍列にする"""
+        """
+        小節頭から始まる拍列にする。小節頭が検出済みならその多数決で、
+        なければコードチェンジと低域の強さから位相を推定する
+        """
+        detected = downbeat_times is not None and len(downbeat_times) >= 2
+        marks = downbeat_times if detected else [c["start_sec"] for c in chords]
         scores = np.zeros(4)
-        for c in chords:
-            nearest = int(np.argmin(np.abs(beats - c["start_sec"])))
+        for t in marks or []:
+            nearest = int(np.argmin(np.abs(beats - t)))
             scores[nearest % 4] += 1.0
         scores /= max(scores.sum(), 1.0)
 
-        low_parts = [stems[k] for k in ("drums", "bass") if k in stems]
+        low_parts = (
+            [] if detected else [stems[k] for k in ("drums", "bass") if k in stems]
+        )
         if low_parts:
             low = np.mean(sum(low_parts), axis=0)  # type: ignore[arg-type]
             hop = 512
