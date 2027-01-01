@@ -5,7 +5,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-from analyzer.beat_grid import beats_per_bar, shared_beats, tempo_from_beats
+from analyzer.beat_grid import (
+    beats_per_bar,
+    regularize_beats,
+    shared_beats,
+    tempo_from_beats,
+)
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
@@ -44,6 +49,61 @@ class TestBeatGrid(unittest.TestCase):
         self.assertIsNone(beats_per_bar(beats, beats[:1]))
         self.assertIsNone(shared_beats(None))
         self.assertIsNone(shared_beats({"beat_times": [0.0, 0.5]}))
+
+
+class TestRegularizeBeats(unittest.TestCase):
+    """検出器と同じ20ms刻みの拍で確かめる"""
+
+    def setUp(self):
+        self.beats = np.round(np.arange(128) * 60 / 135 / 0.02) * 0.02
+
+    def check(self, beats, downbeats, expected_beats, expected_downbeats):
+        fixed, bars = regularize_beats(beats, downbeats)
+        self.assertEqual(len(fixed), len(expected_beats))
+        np.testing.assert_allclose(fixed, expected_beats, atol=0.021)
+        self.assertEqual(len(bars), len(expected_downbeats))
+        np.testing.assert_allclose(bars, expected_downbeats, atol=0.021)
+
+    def test_clean_grids_are_unchanged(self):
+        for meter in (3, 4, 7):
+            bars = self.beats[1::meter]
+            self.check(self.beats, bars, self.beats, bars)
+
+    def test_half_time_section_is_filled(self):
+        b = self.beats
+        beats = np.concatenate([b[:48], b[48:80:2], b[80:]])
+        bars = np.concatenate([b[:48:4], b[48:80:8], b[80::4]])
+        self.check(beats, bars, b, b[::4])
+
+    def test_double_time_section_is_thinned(self):
+        b = self.beats
+        middle = (b[48:80] + b[49:81]) / 2
+        beats = np.sort(np.concatenate([b, middle]))
+        bars = np.sort(np.concatenate([b[::4], b[50:80:4]]))
+        self.check(beats, bars, b, b[::4])
+
+    def test_duplicates_and_dropouts(self):
+        b = self.beats
+        beats = np.sort(np.append(np.delete(b, [21, 62, 63]), [b[40] + 0.08]))
+        bars = np.sort(np.append(b[::4], b[40] + 0.08))
+        self.check(beats, bars, b, b[::4])
+
+    def test_real_changes_are_kept(self):
+        # テンポチェンジ (倍・半分以外)、2/4の挿入、長い休止は誤検出ではない
+        for bpm in (100, 160, 180):
+            tail = self.beats[-1] + np.arange(1, 65) * 60 / bpm
+            beats = np.concatenate([self.beats, tail])
+            self.check(beats, beats[::4], beats, beats[::4])
+        bars = np.concatenate([self.beats[:64:4], self.beats[66::4]])
+        bars = np.insert(bars, 16, self.beats[64])
+        self.check(self.beats, bars, self.beats, bars)
+        rest = np.concatenate([self.beats[:64], self.beats[64:] + 8.0])
+        self.check(rest, rest[::4], rest, rest[::4])
+
+    def test_short_or_empty_input(self):
+        for n in (0, 1, 5):
+            fixed, bars = regularize_beats(self.beats[:n], np.array([]))
+            self.assertEqual((len(fixed), len(bars)), (n, 0))
 
 
 class TestSharedBeats(unittest.TestCase):

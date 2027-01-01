@@ -33,7 +33,7 @@ python server.py                                      # http://127.0.0.1:8000
 | `main.py` / `remix.py` / `server.py` | 解析CLI / 変換CLI / Web API。それぞれが使う filter と strategy を組み立てる |
 | `analyzer/filter/` | `IAudioFilter` の実装。シグナル辞書に加工結果を足して返す |
 | `analyzer/strategy/` | `IAnalysisStrategy` の実装。結果を dict で返す |
-| `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数 |
+| `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数と、倍・半分に切り替わった拍の修正 (`regularize_beats`) |
 | `effect/` | ジャンル変換。`presets.py` が宣言、`GenreTransformer.py` が実行 |
 | `model/` | `AudioSignal` と、学習済みモデル (btc / skey / songformer) |
 | `templates/index.html`, `static/spatial-engine.js` | Web UI (ビルド工程なし) |
