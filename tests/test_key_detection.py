@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 
+from analyzer.key_segments import track_keys
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from model.AudioSignal import AudioSignal
 
@@ -121,6 +122,63 @@ class TestKeyDetectionTwoTier(unittest.TestCase):
         short, long = scores(10), scores(100)
         for key, value in short.items():
             self.assertAlmostEqual(value, long[key], delta=0.1)
+
+    def _song(self, parts: list[tuple[int, int]]):
+        """(半音の移動量, 繰り返し回数) ごとに C-F-G-C (1コード2秒) を並べた曲"""
+        names = KeyDetectionStrategy().pitch_classes
+        audio, chords, start = [], [], 0.0
+        t = np.arange(self.sr * 2) / self.sr
+        for shift, repeats in parts:
+            for root in [0, 5, 7, 0] * repeats:
+                root = (root + shift) % 12
+                notes = [36 + root, 60 + root, 64 + root, 67 + root]
+                audio.append(
+                    0.1
+                    * np.sum(
+                        [
+                            np.sin(2 * np.pi * 440 * 2 ** ((n - 69) / 12) * t)
+                            for n in notes
+                        ],
+                        axis=0,
+                    )
+                )
+                chords.append(
+                    {"chord": names[root], "start_sec": start, "end_sec": start + 2}
+                )
+                start += 2
+        signal = AudioSignal(np.concatenate(audio), self.sr, start)
+        return {"target": signal}, {"chords": chords}
+
+    def test_modulation_is_reported_as_segments(self):
+        """C major から D major への転調を、正しい位置で2区間に分けるか"""
+        signals, params = self._song([(0, 5), (2, 5)])
+        result = KeyDetectionStrategy().analyze(signals, params)
+
+        segments = result["key_segments"]
+        self.assertEqual([s["key"] for s in segments], ["C Major", "D Major"])
+        self.assertAlmostEqual(segments[1]["start_sec"], 40.0, delta=2.1)
+        self.assertEqual(segments[0]["end_sec"], segments[1]["start_sec"])
+        self.assertEqual(result["estimated_key"], "C Major")
+
+        # コード進行がなくても、音だけで落ちずに判定できる
+        alone = KeyDetectionStrategy().analyze(signals)
+        self.assertEqual(alone["key_segments"][-1]["end_sec"], 80.0)
+
+    def test_song_without_modulation_has_one_segment(self):
+        """転調しない曲は、曲全体のキーを1区間で返すか"""
+        signals, params = self._song([(0, 8)])
+        result = KeyDetectionStrategy().analyze(signals, params)
+        self.assertEqual(
+            result["key_segments"],
+            [{"start_sec": 0.0, "end_sec": 64.0, "key": result["estimated_key"]}],
+        )
+
+    def test_relative_keys_are_merged(self):
+        """平行調 (C major と A minor) の入れ替わりを転調としないか"""
+        scores = np.zeros((20, 24))
+        scores[:12, 0] = 5.0
+        scores[12:, 21] = 5.0
+        self.assertEqual(track_keys(scores, 100.0), [(0.0, 100.0, 0)])
 
 
 if __name__ == "__main__":

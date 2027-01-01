@@ -34,6 +34,7 @@ python server.py                                      # http://127.0.0.1:8000
 | `analyzer/filter/` | `IAudioFilter` の実装。シグナル辞書に加工結果を足して返す |
 | `analyzer/strategy/` | `IAnalysisStrategy` の実装。結果を dict で返す |
 | `analyzer/bass_notes.py` | 拍ごとのベース音の推定 (`beat_bass_notes`)。コード推定の2方式が分数コードの判定に使う。決められない拍は `None` |
+| `analyzer/key_segments.py` | 短い窓ごとの調の点数から転調の位置を求める補助関数。結果は `key_segments` に入る (`KeyDetectionStrategy` のみ。S-KEY では出ない) |
 | `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数と、倍・半分に切り替わった拍の修正 (`regularize_beats`) |
 | `effect/` | ジャンル変換。`presets.py` が宣言、`GenreTransformer.py` が実行 |
 | `model/` | `AudioSignal` と、学習済みモデル (btc / skey / songformer) |
