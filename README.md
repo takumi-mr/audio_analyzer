@@ -456,6 +456,8 @@ python evaluate.py songs
 | `--chord-engine btc` | 83.1% | 78.8% |
 
 - 条件: 音源分離あり、拍は `beat_this`。正解は [Isophonics](http://isophonics.net/content/reference-annotations-beatles) (11曲) と [RockCorpus](http://rockcorpus.midside.com/) (1曲) の注釈で、版による時刻のずれは自動で合わせました。注釈はリポジトリに含みません。
+- この表の測定後に、同じコードにとどまる確率の計算を直しました。正解率はほぼ同じで (Hey Jude を除く11曲で変更前後とも 83.2%)、1拍だけで変わるコードが、分数の違いを除いて19%から10%に減りました (手元の28曲の平均)。BTC を使わない `--chord-engine heuristic` は 57.7% から 60.0% に上がりました。
+- 誤りのうち約4ポイント分は、正解の時刻が0.2秒ほどずれていることによるものです。
 - 既定値もこの12曲で選んだため、**ほかの曲での精度はこれより低い可能性があります**。1つのバンドに偏っており、BTC が学習に使った曲を含む可能性もあります。
 
 ---

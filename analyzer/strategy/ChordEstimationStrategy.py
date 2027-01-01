@@ -670,9 +670,7 @@ class ChordEstimationStrategy(IAnalysisStrategy):
         for i in range(n_states):
             root_i = self.chord_roots[i]
             for j in range(n_states):
-                if i == j:
-                    transition_matrix[i, j] = p_self
-                else:
+                if i != j:
                     root_j = self.chord_roots[j]
                     diff = (root_j - root_i) % 12
 
@@ -696,11 +694,10 @@ class ChordEstimationStrategy(IAnalysisStrategy):
 
                     transition_matrix[i, j] = weight
 
-            # 行正規化
-            row_sum = np.sum(transition_matrix[i, :])
-            transition_matrix[i, :] = transition_matrix[i, :] / (
-                row_sum if row_sum > 0 else 1.0
-            )
+            # ほかのコードへの重みは、合計が 1 - p_self になるよう正規化する。
+            # p_self も含めて正規化すると、重みの合計に埋もれて効かなくなる
+            transition_matrix[i, :] *= (1.0 - p_self) / np.sum(transition_matrix[i, :])
+            transition_matrix[i, i] = p_self
 
         # 8. Viterbiデコーディング
         path = librosa.sequence.viterbi(prob_np, transition_matrix)
