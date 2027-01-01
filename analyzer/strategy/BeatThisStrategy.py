@@ -4,7 +4,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from analyzer.beat_grid import beats_per_bar, tempo_from_beats
+from analyzer.beat_grid import beats_per_bar, regularize_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
@@ -44,7 +44,8 @@ class BeatThisStrategy(IAnalysisStrategy):
         beats, downbeats = _load_tracker(self.checkpoint, device)(
             np.asarray(signal.data, dtype=np.float32), signal.sample_rate
         )
-        beats, downbeats = np.asarray(beats), np.asarray(downbeats)
+        # 曲の途中で倍・半分の数え方に切り替わることがあるため、全体でそろえる
+        beats, downbeats = regularize_beats(beats, downbeats)
         if len(beats) < 2:
             return {"status": "error", "message": "拍を検出できませんでした。"}
 

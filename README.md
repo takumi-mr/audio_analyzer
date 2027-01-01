@@ -113,7 +113,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
   - `genre`: ジャンル推定
   - `similarity`: 類似度計算 *(`--reference` が必須)*
   - `all`: `beat` `chord` `key` `chorus-beat-ssm` `genre` をこの順に実行
-- `--beat-engine` (`librosa` / `beat_this`, デフォルト: `librosa`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。`-s` に `beat` がなくても最初に実行します。
+- `--beat-engine` (`librosa` / `beat_this`, デフォルト: `librosa`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。途中で倍・半分に切り替わった拍は、曲全体でそろえます。`-s` に `beat` がなくても最初に実行します。
 - `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。
 - `--chord-engine` (`hybrid` / `btc` / `heuristic`, デフォルト: `hybrid`): コード推定の方式。`heuristic` は学習済みモデルを使いません。
 - `--genre-engine` (`auto` / `ast` / `heuristic`, デフォルト: `auto`): ジャンル推定の方式。`auto` は AST を試し、使えなければルールベースに切り替えます。
