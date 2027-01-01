@@ -105,6 +105,23 @@ class TestKeyDetectionTwoTier(unittest.TestCase):
         self.assertEqual(result["key_tonic"], "A")
         self.assertEqual(result["key_scale"], "Minor")
 
+    def test_cadence_bonus_does_not_grow_with_song_length(self):
+        """同じ進行を繰り返しても、コード進行の点数が曲の長さで膨らまないか"""
+        strategy = KeyDetectionStrategy()
+
+        def scores(repeats: int):
+            names = ["C", "F", "G", "C"] * repeats
+            return strategy._score_chords_for_keys(
+                [
+                    {"chord": c, "start_sec": float(i), "end_sec": i + 1.0}
+                    for i, c in enumerate(names)
+                ]
+            )
+
+        short, long = scores(10), scores(100)
+        for key, value in short.items():
+            self.assertAlmostEqual(value, long[key], delta=0.1)
+
 
 if __name__ == "__main__":
     unittest.main()

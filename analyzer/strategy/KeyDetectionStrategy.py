@@ -6,6 +6,9 @@ import numpy as np
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
+# 終止形の加点の重み。加点の合計をコードの変わり目の数で割ってから掛ける
+_CADENCE_WEIGHT = 10.0
+
 
 class KeyDetectionStrategy(IAnalysisStrategy):
     """
@@ -165,7 +168,10 @@ class KeyDetectionStrategy(IAnalysisStrategy):
                 scores[(tonic_idx, "Minor")] += score * weight_dur
 
         # 2. カデンツおよび定型コード進行（Cadence & Progression）のボーナス
+        # 回数のまま足すと、コード数の多い曲では加点だけでキーが決まってしまうため、
+        # コードの変わり目1回あたりの平均にする
         n_chords = len(parsed_chords)
+        unit = _CADENCE_WEIGHT / max(1, n_chords - 1)
         for idx in range(n_chords - 1):
             r1, q1, _ = parsed_chords[idx]
             r2, q2, _ = parsed_chords[idx + 1]
@@ -177,17 +183,17 @@ class KeyDetectionStrategy(IAnalysisStrategy):
                 # ドミナントモーション (V -> I / V -> i)
                 if int1 == 7 and int2 == 0:
                     if q1 == "maj" and q2 == "maj":
-                        scores[(tonic_idx, "Major")] += 0.4
+                        scores[(tonic_idx, "Major")] += 0.4 * unit
                     if q2 == "min":
-                        scores[(tonic_idx, "Minor")] += 0.4
+                        scores[(tonic_idx, "Minor")] += 0.4 * unit
 
                 # サブドミナント終止 (IV -> I)
                 if int1 == 5 and int2 == 0 and q1 == "maj" and q2 == "maj":
-                    scores[(tonic_idx, "Major")] += 0.25
+                    scores[(tonic_idx, "Major")] += 0.25 * unit
 
                 # 王道進行 (IV -> V -> iii -> vi) の推進力 (IV -> V)
                 if int1 == 5 and int2 == 7 and q1 == "maj" and q2 == "maj":
-                    scores[(tonic_idx, "Major")] += 0.25
+                    scores[(tonic_idx, "Major")] += 0.25 * unit
 
         return scores
 
