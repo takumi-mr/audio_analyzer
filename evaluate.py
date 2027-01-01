@@ -453,10 +453,12 @@ def analyze_folder(
     """未解析の曲だけを解析し、1曲ごとに保存する (途中で止めても続きから再開できる)"""
     store = out / "predictions.json"
     predictions: dict[str, dict[str, Any]] = {} if args.force else load_json(store, {})
-    settings = {"separation": not args.no_separation, "chord_engine": args.chord_engine}
-    if args.chord_bass_weight != DEFAULT_BASS_WEIGHT:
-        # 既定値では記録しない (以前の解析結果をそのまま再利用できるようにする)
-        settings["chord_bass_weight"] = args.chord_bass_weight
+    settings = {
+        "separation": not args.no_separation,
+        "chord_engine": args.chord_engine,
+        # 既定値が変わっても、別の重みで解析した結果を再利用しないように記録する
+        "chord_bass_weight": args.chord_bass_weight,
+    }
 
     def done(name: str) -> bool:
         # 失敗した処理がある曲は、環境を直したあとの再実行でやり直す

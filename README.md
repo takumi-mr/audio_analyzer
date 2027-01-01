@@ -117,7 +117,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
 - `--beat-engine` (`librosa` / `beat_this`, デフォルト: `librosa`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。途中で倍・半分に切り替わった拍は、曲全体でそろえます。`-s` に `beat` がなくても最初に実行します。
 - `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。
 - `--chord-engine` (`hybrid` / `btc` / `heuristic`, デフォルト: `hybrid`): コード推定の方式。`heuristic` は学習済みモデルを使いません。
-- `--chord-bass-weight` (デフォルト: `3.5`): コードのルートをベースに寄せる強さ。`1.0` 程度まで下げると、ベースの動きにつられた細かいコード変化が減り、分数コードは増えます。`btc` では使いません。
+- `--chord-bass-weight` (デフォルト: `1.0`): コードのルートをベースに寄せる強さ。`3.5` 程度まで上げると、ベースの動きに合わせてコードが変わりやすくなり、分数コードは減ります。`btc` では使いません。
 - `--genre-engine` (`auto` / `ast` / `heuristic`, デフォルト: `auto`): ジャンル推定の方式。`auto` は AST を試し、使えなければルールベースに切り替えます。
 - `-r`, `--reference`: 類似度計算用の比較対象音声ファイルのパス。
 - `--no-separation`: AI音源分離 (Demucs) をスキップして直接解析します (高速)。
@@ -215,7 +215,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `3.5`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 
@@ -386,6 +386,21 @@ python evaluate.py songs
 | サビ検出 | F1 | 72.1% | 40.4% |
 
 「音源分離あり」は3回測った結果です。`benchmark.py` は Demucs の乱数を固定していないため、実行のたびに値が少し変わることがあります。
+
+### 市販曲でのコード進行
+
+ビートルズの12曲 (うち9曲は「Let It Be... Naked」) で、ベースの重み (`--chord-bass-weight`) を比べた結果です。正しいコードと一致した時間の割合を、曲ごとに求めて平均しました。
+
+| 設定 | ルートと長短 | ベース音 |
+| :--- | :---: | :---: |
+| `3.5` (以前の既定) | 76.8% | 77.8% |
+| `2.0` | 81.3% | 78.7% |
+| **`1.0` (既定)** | **84.0%** | **79.3%** |
+| `0.3` | 83.8% | 78.8% |
+| `--chord-engine btc` | 83.1% | 78.8% |
+
+- 条件: 音源分離あり、拍は `beat_this`。正解は [Isophonics](http://isophonics.net/content/reference-annotations-beatles) (11曲) と [RockCorpus](http://rockcorpus.midside.com/) (1曲) の注釈で、版による時刻のずれは自動で合わせました。注釈はリポジトリに含みません。
+- 既定値もこの12曲で選んだため、**ほかの曲での精度はこれより低い可能性があります**。1つのバンドに偏っており、BTC が学習に使った曲を含む可能性もあります。
 
 ---
 
