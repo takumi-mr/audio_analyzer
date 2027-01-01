@@ -28,7 +28,10 @@ from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
-from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
+from analyzer.strategy.ChordEstimationStrategy import (
+    DEFAULT_BASS_WEIGHT,
+    ChordEstimationStrategy,
+)
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
@@ -130,7 +133,9 @@ def _run(
 
 
 def analyze_song(
-    signals: dict[str, AudioSignal], chord_engine: str = "hybrid"
+    signals: dict[str, AudioSignal],
+    chord_engine: str = "hybrid",
+    chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
 ) -> dict[str, Any]:
     """1曲を各方式で解析する。返り値の variants は 方式名 -> 項目 -> 推定値"""
     errors: dict[str, str] = {}
@@ -143,7 +148,11 @@ def analyze_song(
         tag: str, beat: dict[str, Any], with_key: bool = True
     ) -> dict[str, Any]:
         """拍の検出結果を引き継いで、コード・キー・サビを解析する"""
-        chord = run(f"{tag}/chord", ChordEstimationStrategy(chord_engine), beat)
+        chord = run(
+            f"{tag}/chord",
+            ChordEstimationStrategy(chord_engine, chord_bass_weight),
+            beat,
+        )
         context = {**beat, **chord}
         key = run(f"{tag}/key", KeyDetectionStrategy(), context) if with_key else {}
         chorus = run(f"{tag}/chorus", ChorusDetectionBeatSSMStrategy(), context)
@@ -445,6 +454,9 @@ def analyze_folder(
     store = out / "predictions.json"
     predictions: dict[str, dict[str, Any]] = {} if args.force else load_json(store, {})
     settings = {"separation": not args.no_separation, "chord_engine": args.chord_engine}
+    if args.chord_bass_weight != DEFAULT_BASS_WEIGHT:
+        # 既定値では記録しない (以前の解析結果をそのまま再利用できるようにする)
+        settings["chord_bass_weight"] = args.chord_bass_weight
 
     def done(name: str) -> bool:
         # 失敗した処理がある曲は、環境を直したあとの再実行でやり直す
@@ -474,7 +486,9 @@ def analyze_folder(
             for audio_filter in filters:
                 signals = audio_filter.apply(signals)
             free_gpu()
-            prediction = analyze_song(signals, args.chord_engine)
+            prediction = analyze_song(
+                signals, args.chord_engine, args.chord_bass_weight
+            )
             grid = prediction["variants"].get("beat_this", {})
             if not args.no_clicks and grid.get("beats"):
                 write_clicks(
@@ -564,6 +578,7 @@ def main(cli_args: list[str] | None = None) -> None:
     parser.add_argument(
         "--chord-engine", choices=["hybrid", "btc", "heuristic"], default="hybrid"
     )
+    parser.add_argument("--chord-bass-weight", type=float, default=DEFAULT_BASS_WEIGHT)
     parser.add_argument(
         "--no-clicks", action="store_true", help="拍の確認用音声を書き出さない"
     )

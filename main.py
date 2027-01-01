@@ -12,7 +12,10 @@ from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.AudioSimilarityStrategy import AudioSimilarityStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.BTCChordEstimationStrategy import BTCChordEstimationStrategy
-from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
+from analyzer.strategy.ChordEstimationStrategy import (
+    DEFAULT_BASS_WEIGHT,
+    ChordEstimationStrategy,
+)
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
@@ -66,6 +69,12 @@ def main(cli_args: list[str] | None = None) -> None:
         choices=["hybrid", "btc", "heuristic"],
         default="hybrid",
         help="コード認識エンジン (hybrid: BTC Transformer + YIN [推奨], btc: BTC単体, heuristic: ルールベースHMM)",
+    )
+    parser.add_argument(
+        "--chord-bass-weight",
+        type=float,
+        default=DEFAULT_BASS_WEIGHT,
+        help="コードのルートをベースに寄せる強さ (既定: %(default)s。1.0程度まで下げると細かい変化が減る。btc では無効)",
     )
     parser.add_argument(
         "--genre-engine",
@@ -141,7 +150,9 @@ def main(cli_args: list[str] | None = None) -> None:
         ),
         "sliding-beat": SlidingWindowBeatStrategy,
         "key": SKeyStrategy if args.key_engine == "skey" else KeyDetectionStrategy,
-        "chord": lambda: ChordEstimationStrategy(engine=args.chord_engine),
+        "chord": lambda: ChordEstimationStrategy(
+            engine=args.chord_engine, bass_weight=args.chord_bass_weight
+        ),
         "chord-btc": BTCChordEstimationStrategy,
         "chorus": ChorusDetectionStrategy,
         "chorus-beat-ssm": ChorusDetectionBeatSSMStrategy,

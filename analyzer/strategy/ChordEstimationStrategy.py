@@ -5,9 +5,12 @@ import numpy as np
 import torch
 from torch import nn
 
+from analyzer.bass_notes import beat_bass_notes
 from analyzer.beat_grid import shared_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
+
+DEFAULT_BASS_WEIGHT = 3.5
 
 
 class ChordEstimationStrategy(IAnalysisStrategy):
@@ -34,8 +37,12 @@ class ChordEstimationStrategy(IAnalysisStrategy):
        1拍未満のノイズ的な孤立コードや過渡区間の微小スパンを自然に結合・平滑化。
     """
 
-    def __init__(self, engine: str = "hybrid") -> None:
+    def __init__(
+        self, engine: str = "hybrid", bass_weight: float = DEFAULT_BASS_WEIGHT
+    ) -> None:
         self.engine = engine.lower()
+        # 大きいほど、コードのルートがベースの動きに引っ張られる (engine="btc" では未使用)
+        self.bass_weight = bass_weight
         self.btc_strategy = None
         self.btc_model = None
         self.btc_mean = 0.0
@@ -336,40 +343,13 @@ class ChordEstimationStrategy(IAnalysisStrategy):
             y_bass = signals["target_bass"].data
             sr_bass = signals["target_bass"].sample_rate
 
-            # 1. 超高速 YIN によるベース最低音ピッチ (F0) 推定 (4kHzダウンサンプリング)
+            # 1. 拍ごとのベース音 (分数コードの判定用)
             try:
-                sr_down = 4000
-                y_bass_down = librosa.resample(
-                    y_bass, orig_sr=sr_bass, target_sr=sr_down
+                beat_bass_pitches = beat_bass_notes(
+                    y_bass, sr_bass, beat_times[:n_beats], len(y_bass) / sr_bass
                 )
-                hop_yin = 64
-                f0_bass = librosa.yin(
-                    y_bass_down,
-                    fmin=float(librosa.note_to_hz("C1")),  # 32.7 Hz
-                    fmax=float(librosa.note_to_hz("C4")),  # 261.6 Hz
-                    sr=sr_down,
-                    hop_length=hop_yin,
-                )
-                yin_times = librosa.frames_to_time(
-                    np.arange(len(f0_bass)), sr=sr_down, hop_length=hop_yin
-                )
-
-                for b_idx in range(n_beats):
-                    t_st = beat_times[b_idx]
-                    t_en = (
-                        beat_times[b_idx + 1]
-                        if b_idx + 1 < n_beats
-                        else (len(y_bass) / sr_bass)
-                    )
-                    mask = (yin_times >= t_st) & (yin_times < t_en)
-                    seg = f0_bass[mask]
-                    valid = seg[(seg >= 30.0) & (seg <= 300.0)]
-                    if len(valid) > 0:
-                        med_f0 = float(np.median(valid))
-                        midi_val = round(librosa.hz_to_midi(med_f0))
-                        beat_bass_pitches[b_idx] = midi_val % 12
             except Exception as e:
-                print(f"[Warning] Fast YIN bass tracking fallback: {e}")
+                print(f"[Warning] ベース音の推定に失敗しました: {e}")
 
             # 2. CQT + CENS ハイブリッド・ベースクロマ
             bass_tuning = librosa.estimate_tuning(y=y_bass, sr=sr)
@@ -392,7 +372,7 @@ class ChordEstimationStrategy(IAnalysisStrategy):
             bass_attn = torch.softmax(bass_t / 0.15, dim=0)  # (12, n_beats)
 
             # 予測コードテンプレートの各ルート音に対応するアテンション重みを抽出し、類似度にゲート加算
-            boost_matrix = bass_attn[self.chord_roots_t, :] * 3.5
+            boost_matrix = bass_attn[self.chord_roots_t, :] * self.bass_weight
             similarities = similarities + boost_matrix
 
         # ---- 5.5 【BTC Transformer 深層学習事後確率テンソル射影融合】 ----

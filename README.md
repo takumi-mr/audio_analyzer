@@ -51,6 +51,7 @@ audio_analyzer/
 ├── benchmark.py              # 正解データつきの曲で精度を測るベンチマークCLI
 ├── analyzer/
 │   ├── AudioAnalyzer.py      # 読み込み → フィルター → 解析 → 出力 の制御
+│   ├── bass_notes.py         # 拍ごとのベース音の推定 (分数コードの判定用)
 │   ├── beat_grid.py          # 解析どうしで共有する拍・小節頭の補助関数
 │   ├── filter/               # 前処理 (音源分離、簡易ステム分割、帯域分割、コンプレッサー、ステム保存)
 │   └── strategy/             # 解析アルゴリズム (1方式1クラス)
@@ -116,6 +117,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
 - `--beat-engine` (`librosa` / `beat_this`, デフォルト: `librosa`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。途中で倍・半分に切り替わった拍は、曲全体でそろえます。`-s` に `beat` がなくても最初に実行します。
 - `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。
 - `--chord-engine` (`hybrid` / `btc` / `heuristic`, デフォルト: `hybrid`): コード推定の方式。`heuristic` は学習済みモデルを使いません。
+- `--chord-bass-weight` (デフォルト: `3.5`): コードのルートをベースに寄せる強さ。`1.0` 程度まで下げると、ベースの動きにつられた細かいコード変化が減り、分数コードは増えます。`btc` では使いません。
 - `--genre-engine` (`auto` / `ast` / `heuristic`, デフォルト: `auto`): ジャンル推定の方式。`auto` は AST を試し、使えなければルールベースに切り替えます。
 - `-r`, `--reference`: 類似度計算用の比較対象音声ファイルのパス。
 - `--no-separation`: AI音源分離 (Demucs) をスキップして直接解析します (高速)。
@@ -213,7 +215,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `3.5`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 
