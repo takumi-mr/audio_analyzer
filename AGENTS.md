@@ -1,0 +1,82 @@
+# AGENTS.md
+
+AIコーディングエージェント向けの作業ガイドです。機能と使い方は [README.md](README.md) を参照してください。
+
+## 概要
+
+楽曲の解析 (BPM・キー・コード・サビ・ジャンル・類似度) から始まり、ジャンル変換、立体音響プレイヤー、方式の比較評価へ広げてきた Python 3.12 のプロジェクトです。コメント、ログ、ドキュメント、コミットメッセージは日本語で書きます。
+
+## コマンド
+
+仮想環境 `.venv` を使います (Windows では `.venv\Scripts\python.exe`)。
+
+```bash
+pip install -r requirements.txt
+python -m unittest discover -s tests -p "test_*.py"   # 全テスト
+python -m unittest tests.test_effect                  # 1ファイルだけ
+ruff check . && ruff format --check .                 # CI と同じ
+pyright                                               # CI と同じ
+python server.py                                      # http://127.0.0.1:8000
+```
+
+- CI (`.github/workflows/ci.yml`) は Ruff と Pyright だけです。**単体テストは手元で実行**してください。
+- テストの一部は実際の学習済みモデルを動かします。初回は重みのダウンロードが必要です。
+- テストを並列に実行するときは、`temp_uploads/` を共有する `test_api` と `test_remix_api` を同じプロセスにまとめてください。
+- CI の環境には依存ライブラリが入っていないため、手元の Pyright だけで出るエラーがあります。`model/skey/hcqt.py` の `reportOptionalSubscript` 1件は既知です。
+
+## 構成
+
+処理の流れは `reader → filter → strategy → writer` で、`analyzer/AudioAnalyzer.py` が制御します。
+
+| 場所 | 役割 |
+| :--- | :--- |
+| `main.py` / `remix.py` / `server.py` | 解析CLI / 変換CLI / Web API。それぞれが使う filter と strategy を組み立てる |
+| `analyzer/filter/` | `IAudioFilter` の実装。シグナル辞書に加工結果を足して返す |
+| `analyzer/strategy/` | `IAnalysisStrategy` の実装。結果を dict で返す |
+| `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数 |
+| `effect/` | ジャンル変換。`presets.py` が宣言、`GenreTransformer.py` が実行 |
+| `model/` | `AudioSignal` と、学習済みモデル (btc / skey / songformer) |
+| `templates/index.html`, `static/spatial-engine.js` | Web UI (ビルド工程なし) |
+| `evaluate.py` / `benchmark.py` | 手元の曲での方式比較 / 正解データつきの採点 |
+
+## 守ること
+
+### シグナル辞書
+- キーは `target` と、`target_vocal` / `target_drums` / `target_bass` / `target_other` などです。Demucs の `vocals` は、ここでは **`target_vocal` (単数形)** になります。保存するステム名は `vocals` で、対応表は `analyzer/filter/StemExportFilter.py` の `STEM_KEYS` です。
+- 解析には `AudioSignal.data` (モノラル) を、再生とエフェクトには `as_stereo()` を使います。
+- 音源分離なしや `FastStemFilter` ではボーカルなどのステムがありません。strategy は、ステムがない場合の代わりの入力を必ず用意してください。
+
+### 解析結果の受け渡し
+- `process_multi` は strategy を順に実行し、それまでの結果を `params` として次へ渡します。**実行順に意味があります**。拍が最初で、コードはキーより前です (キー判定がコード進行を使うため)。
+- 同じ名前のキーは後の結果で上書きされます。手法ごとの結果は `chorus_sections_beat_ssm` のように名前を分けてください。
+- 拍が必要なときは `shared_beats(params)` を先に見て、`None` なら自前で検出します。拍を共有した場合と、しない場合の両方をテストしてください。以前、共有時だけ内部エラーになり、代替処理に隠れて気づけなかったことがあります。
+- 結果のキーは Web UI、`/api/tracks/{id}/remix`、`evaluate.py`、`benchmark.py` も読みます。名前を変えるときは全体を検索してください。
+
+### 方式の追加
+- 新しい方式は選択肢として足し、既定は変えません。既定を変えるのは `evaluate.py` などで効果を測ってからにします。
+- CLI と API は組み立てが別なので、`main.py` と `server.py` の両方に足すか検討してください。拍の方式は `remix.py` にもあります。
+- 新しいジャンル変換は、`effect/presets.py` の `PRESETS` に1件追加するだけです。
+
+### 外部モデルとライセンス
+- **非商用ライセンスの部品を通常の解析に組み込まない**でください。SongFormer (同梱の MuQ の重みが CC-BY-NC 4.0) は `evaluate.py` 専用で、Beat This! は madmom を必要とする `dbn=True` を使いません。
+- SongFormer は配布元のコードを実行するため、`model/songformer/runner.py` の `REVISION` を固定しています。中身を確認せずに更新しないでください。
+- `model/btc/` と `model/skey/` には移植コードが含まれます。不要な整形や書き換えは避けてください (Ruff の緩和は `pyproject.toml`)。
+
+### 精度の数値
+- README に載せる精度は、実際に測った値だけにし、曲数や条件も書きます。付属の test 音源は合成した2曲だけなので、市販曲での精度の根拠にはなりません。
+- `benchmark.py` は Demucs の乱数を固定していないため、分離ありの値は揺れます。`evaluate.py` は曲ごとに固定しています。
+- test 分割はパラメータ調整に使いません。
+
+### サーバー
+- `temp_uploads/` はサーバー起動時にフォルダごと削除されます。残したいファイルを置かないでください。
+- URL 由来の値をパスに使うときは、`_track_dir` / `_variant_dir` のように名前を検証します。
+
+## コミットしないもの
+
+音源 (`*.wav`)、モデルの重み (`*.pt` など)、`songs/`、`eval_out/`、`temp_uploads/` は `.gitignore` 済みです。例外として、S-KEY の重み `model/skey/skey.safetensors` は同梱しています。MP3 などは除外されないので、曲は `songs/` に置いてください。
+
+## 変更を終える前に
+
+1. Ruff、Pyright、全テストを実行する
+2. CLI オプション、API、出力キー、フォルダ構成を変えたら README.md を更新する
+3. ここに書いた約束ごとが変わったら AGENTS.md も更新する
