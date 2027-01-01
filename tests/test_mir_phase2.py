@@ -1,5 +1,7 @@
 import unittest
+from unittest.mock import patch
 
+import librosa
 import numpy as np
 
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
@@ -40,6 +42,19 @@ class TestMIRPhase2(unittest.TestCase):
         # タイムスパンの整合性
         self.assertEqual(first_span["start_sec"], 0.0)
         self.assertAlmostEqual(first_span["end_sec"], self.duration, delta=0.1)
+
+    def test_chord_transition_keeps_self_probability(self):
+        """同じコードにとどまる確率が、正規化で埋もれずに効いているか"""
+        sr = 22050
+        t = np.arange(sr * 8) / sr
+        y = np.sum([np.sin(2 * np.pi * f * t) for f in (261.63, 329.63, 392.0)], axis=0)
+        signals = {"target": AudioSignal(0.1 * y, sr, 8.0)}
+        params = {"beat_times": np.arange(0, 8, 0.5).tolist()}
+        with patch("librosa.sequence.viterbi", wraps=librosa.sequence.viterbi) as spy:
+            ChordEstimationStrategy("heuristic").analyze(signals, params)
+        transition = spy.call_args.args[1]
+        np.testing.assert_allclose(np.diag(transition), 0.96)
+        np.testing.assert_allclose(transition.sum(axis=1), 1.0)
 
 
 if __name__ == "__main__":
