@@ -12,6 +12,7 @@ import argparse
 import gc
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -467,6 +468,7 @@ def analyze_folder(
         print(f"\n===== [{i}/{len(todo)}] {name} =====")
         started = time.perf_counter()
         try:
+            random.seed(0)  # Demucsは乱数で位置をずらすため、固定しないと点数が揺れる
             signals = {"target": reader.read(str(folder / name))}
             original = signals["target"]
             for audio_filter in filters:

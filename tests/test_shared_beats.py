@@ -1,3 +1,5 @@
+import contextlib
+import io
 import unittest
 from unittest.mock import patch
 
@@ -68,10 +70,16 @@ class TestSharedBeats(unittest.TestCase):
             ChorusDetectionBeatSSMStrategy(),
             SlidingWindowBeatStrategy(),
         ]
-        with patch("librosa.beat.beat_track", side_effect=AssertionError("再検出")):
+        log = io.StringIO()
+        with (
+            patch("librosa.beat.beat_track", side_effect=AssertionError("再検出")),
+            contextlib.redirect_stdout(log),
+        ):
             for strategy in strategies:
                 result = strategy.analyze({"target": self.signal}, self.params)
                 self.assertEqual(result["status"], "success", type(strategy).__name__)
+        # 内部エラーで代替処理へ切り替わっても status は success になるため、警告も見る
+        self.assertNotIn("[Warning]", log.getvalue())
 
     def test_chorus_boundaries_snap_to_detected_downbeats(self):
         beat_times = np.array(self.beats)

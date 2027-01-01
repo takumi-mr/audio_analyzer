@@ -77,11 +77,11 @@ class ChorusDetectionBeatSSMStrategy(IAnalysisStrategy):
 
         try:
             # 2. ビートトラッキング
+            y_rhythm = y_drums + y_bass if "target_drums" in signals else y_full
             beats = shared_beats(params)
             if beats is not None:
                 beat_frames = librosa.time_to_frames(beats, sr=sr)
             else:
-                y_rhythm = y_drums + y_bass if "target_drums" in signals else y_full
                 onset_env = librosa.onset.onset_strength(y=y_rhythm, sr=sr)
                 _, beat_frames = librosa.beat.beat_track(
                     onset_envelope=onset_env, sr=sr, start_bpm=100.0
