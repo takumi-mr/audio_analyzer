@@ -7,6 +7,11 @@ from torch import nn
 
 from analyzer.bass_notes import beat_bass_notes
 from analyzer.beat_grid import shared_beats, tempo_from_beats
+from analyzer.btc_ensemble import (
+    chord_probabilities,
+    ensemble_inputs,
+    pool_by_beat,
+)
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
@@ -379,85 +384,17 @@ class ChordEstimationStrategy(IAnalysisStrategy):
         # ---- 5.5 【BTC Transformer 深層学習事後確率テンソル射影融合】 ----
         if engine_to_use == "hybrid" and self.btc_model is not None:
             try:
-                target_hz = 22050
-                inst_len = 10.0
-                n_timestep = 108
-                chunk_samples = int(target_hz * inst_len)
-                y_22k = (
-                    librosa.resample(signal.data, orig_sr=sr, target_sr=target_hz)
-                    if sr != target_hz
-                    else signal.data
+                # 伴奏と元の音源を、窓の位置と高さを変えて推定した結果を平均する
+                btc_probs = chord_probabilities(
+                    self.btc_model,
+                    self.btc_mean,
+                    self.btc_std,
+                    ensemble_inputs(signals, signal),
+                    self.device,
                 )
-
-                cqt_chunks = []
-                curr_s = 0
-                while curr_s < len(y_22k):
-                    seg = y_22k[curr_s : curr_s + chunk_samples]
-                    if len(seg) < chunk_samples:
-                        seg = np.pad(
-                            seg, (0, chunk_samples - len(seg)), mode="constant"
-                        )
-                    tmp = librosa.cqt(
-                        seg,
-                        sr=target_hz,
-                        n_bins=144,
-                        bins_per_octave=24,
-                        hop_length=2048,
-                    )
-                    if tmp.shape[1] > n_timestep:
-                        tmp = tmp[:, :n_timestep]
-                    elif tmp.shape[1] < n_timestep:
-                        tmp = np.pad(
-                            tmp,
-                            ((0, 0), (0, n_timestep - tmp.shape[1])),
-                            mode="constant",
-                        )
-                    cqt_chunks.append(tmp)
-                    curr_s += chunk_samples
-
-                all_cqt = np.concatenate(cqt_chunks, axis=1)
-                log_cqt = np.log(np.abs(all_cqt) + 1e-6).T
-                norm_cqt = (log_cqt - self.btc_mean) / self.btc_std
-                num_inst = norm_cqt.shape[0] // n_timestep
-
-                btc_logits_list = []
-                with torch.no_grad():
-                    f_t = (
-                        torch.tensor(norm_cqt, dtype=torch.float32)
-                        .unsqueeze(0)
-                        .to(self.device)
-                    )
-                    for t in range(num_inst):
-                        out_l = self.btc_model(
-                            f_t[:, n_timestep * t : n_timestep * (t + 1), :]
-                        )
-                        btc_logits_list.append(out_l.cpu())
-
-                btc_logits = torch.cat(btc_logits_list, dim=1).squeeze(
-                    0
-                )  # (total_frames, 170)
-                # N と X の学習時不均衡バイアスを適正化
-                btc_logits[:, 169] -= 6.0
-                btc_logits[:, 168] -= 6.0
-                btc_probs = torch.softmax(
-                    btc_logits, dim=-1
-                ).numpy()  # (total_frames, 170)
-
-                # ビート同期プーリング
-                frame_sec = inst_len / n_timestep
-                frame_times = np.arange(btc_probs.shape[0]) * frame_sec
-                total_dur = len(signal.data) / sr
-
-                beat_btc_p = np.zeros((170, n_beats), dtype=np.float32)
-                for b_idx in range(n_beats):
-                    t_st = beat_times[b_idx]
-                    t_en = beat_times[b_idx + 1] if b_idx + 1 < n_beats else total_dur
-                    mask = (frame_times >= t_st) & (frame_times < t_en)
-                    if np.any(mask):
-                        beat_btc_p[:, b_idx] = np.mean(btc_probs[mask, :], axis=0)
-                    else:
-                        nearest = min(round(t_st / frame_sec), btc_probs.shape[0] - 1)
-                        beat_btc_p[:, b_idx] = btc_probs[nearest, :]
+                beat_btc_p = pool_by_beat(
+                    btc_probs, beat_times, n_beats, len(signal.data) / sr
+                ).T
 
                 beat_btc_t = torch.tensor(
                     beat_btc_p, dtype=torch.float32, device=self.device

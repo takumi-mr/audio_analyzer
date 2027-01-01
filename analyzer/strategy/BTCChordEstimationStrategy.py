@@ -6,6 +6,11 @@ import torch
 
 from analyzer.bass_notes import beat_bass_notes
 from analyzer.beat_grid import shared_beats, tempo_from_beats
+from analyzer.btc_ensemble import (
+    chord_probabilities,
+    ensemble_inputs,
+    pool_by_beat,
+)
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 from model.btc.btc_loader import load_btc_model
@@ -154,82 +159,18 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
             )
         n_beats = len(beat_times)
 
-        # 3. BTC 特徴量抽出 (22,050Hz, 10秒チャンク CQT: 144 bins / 24 bins/oct / hop 2048)
-        target_hz = 22050
-        inst_len = 10.0
-        n_bins = 144
-        bins_per_octave = 24
-        hop_cqt = 2048
-        n_timestep = 108
-
-        # 22,050Hz へのリサンプリング
-        if orig_sr != target_hz:
-            y_22k = librosa.resample(y_orig, orig_sr=orig_sr, target_sr=target_hz)
-        else:
-            y_22k = y_orig
-
+        # 3. BTC Transformer によるフレーム単位推論
+        # 伴奏と元の音源を、窓の位置と高さを変えて推定した結果を平均する
         total_duration = float(len(y_orig) / orig_sr)
-        chunk_samples = int(target_hz * inst_len)
+        probs_all = chord_probabilities(
+            self.model,
+            self.mean,
+            self.std,
+            ensemble_inputs(signals, signal),
+            self.device,
+        )
 
-        cqt_chunks = []
-        curr_sample = 0
-        while curr_sample < len(y_22k):
-            seg = y_22k[curr_sample : curr_sample + chunk_samples]
-            if len(seg) < chunk_samples:
-                # 最終チャンクをゼロパディングして10秒長にする
-                seg = np.pad(seg, (0, chunk_samples - len(seg)), mode="constant")
-
-            tmp = librosa.cqt(
-                seg,
-                sr=target_hz,
-                n_bins=n_bins,
-                bins_per_octave=bins_per_octave,
-                hop_length=hop_cqt,
-            )
-            # 各10秒チャンクは正確に 108 フレームに切り詰める/整える
-            if tmp.shape[1] > n_timestep:
-                tmp = tmp[:, :n_timestep]
-            elif tmp.shape[1] < n_timestep:
-                tmp = np.pad(
-                    tmp, ((0, 0), (0, n_timestep - tmp.shape[1])), mode="constant"
-                )
-
-            cqt_chunks.append(tmp)
-            curr_sample += chunk_samples
-
-        all_cqt = np.concatenate(cqt_chunks, axis=1)  # (144, num_chunks * 108)
-        log_cqt = np.log(np.abs(all_cqt) + 1e-6).T  # (total_frames, 144)
-        norm_cqt = (log_cqt - self.mean) / self.std
-
-        num_instances = norm_cqt.shape[0] // n_timestep
-        frame_sec = inst_len / n_timestep  # 約 0.09259 秒
-
-        # 4. BTC Transformer によるフレーム単位推論
-        logits_list = []
-        with torch.no_grad():
-            feat_t = (
-                torch.tensor(norm_cqt, dtype=torch.float32).unsqueeze(0).to(self.device)
-            )
-            for t in range(num_instances):
-                chunk_inp = feat_t[:, n_timestep * t : n_timestep * (t + 1), :]
-                out_logits = self.model(chunk_inp)  # (1, 108, 170)
-                logits_list.append(out_logits.cpu())
-
-        all_logits = torch.cat(logits_list, dim=1).squeeze(0)  # (total_frames, 170)
-
-        # N (No chord, idx 169) と X (Unknown, idx 168) の学習時不均衡バイアスを適正化
-        # 楽曲が明確に演奏されている区間で過剰な N 判定を抑制し、テンション・和音の事後確率を正常化
-        all_logits_calib = all_logits.clone()
-        all_logits_calib[:, 169] -= 6.0
-        all_logits_calib[:, 168] -= 6.0
-
-        probs_all = torch.softmax(
-            all_logits_calib, dim=-1
-        ).numpy()  # (total_frames, 170)
-        total_frames = probs_all.shape[0]
-        frame_timestamps = np.arange(total_frames) * frame_sec
-
-        # 5. 拍ごとのベース音 (オンコード判定用)
+        # 4. 拍ごとのベース音 (オンコード判定用)
         beat_bass_pitches: list[int | None] = [None] * n_beats
         if has_bass:
             bass = signals["target_bass"]
@@ -240,21 +181,13 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
             except Exception as e:
                 print(f"[Warning: BTCChord] ベース音の推定に失敗しました: {e}")
 
-        # 6. 【ビート同期プーリング (Beat-synchronous Pooling)】
+        # 5. 【ビート同期プーリング (Beat-synchronous Pooling)】
         # 各ビート区間のフレーム事後確率を平均し、最も確信度の高いコードを選択
         beat_chord_info: list[dict[str, Any]] = []
+        pooled = pool_by_beat(probs_all, beat_times, n_beats, total_duration)
 
         for b_idx in range(n_beats):
-            t_st = beat_times[b_idx]
-            t_en = beat_times[b_idx + 1] if b_idx + 1 < n_beats else total_duration
-
-            mask = (frame_timestamps >= t_st) & (frame_timestamps < t_en)
-            if np.any(mask):
-                beat_probs = np.mean(probs_all[mask, :], axis=0)  # (170,)
-            else:
-                # 最も近いフレームを採用
-                nearest_idx = min(round(t_st / frame_sec), total_frames - 1)
-                beat_probs = probs_all[nearest_idx, :]
+            beat_probs = pooled[b_idx]  # (170,)
 
             # N (No Chord) の確率が高すぎる場合でも、音楽が鳴っていれば第2候補を採用
             best_idx = int(np.argmax(beat_probs))
@@ -305,7 +238,7 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
                     }
                 )
 
-        # 7. 時間平滑化ポストプロセッシング (1拍のみの孤立ノイズ除去)
+        # 6. 時間平滑化ポストプロセッシング (1拍のみの孤立ノイズ除去)
         if len(beat_chord_info) >= 3:
             for i in range(1, len(beat_chord_info) - 1):
                 prev_c = beat_chord_info[i - 1]["chord"]
@@ -314,7 +247,7 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
                 if prev_c == next_c and curr_c != prev_c:
                     beat_chord_info[i] = dict(beat_chord_info[i - 1])
 
-        # 8. 連続区間の圧縮 (0.0秒から末尾まで完全カバレッジ)
+        # 7. 連続区間の圧縮 (0.0秒から末尾まで完全カバレッジ)
         chords_sequence: list[dict[str, Any]] = []
         if len(beat_chord_info) > 0:
             cur = beat_chord_info[0]
