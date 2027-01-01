@@ -25,7 +25,10 @@ from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
 from analyzer.filter.StemExportFilter import StemExportFilter, write_stems
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
-from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
+from analyzer.strategy.ChordEstimationStrategy import (
+    DEFAULT_BASS_WEIGHT,
+    ChordEstimationStrategy,
+)
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
@@ -223,6 +226,7 @@ def analyze_audio(
     separation: Literal["demucs", "fast"] = "demucs",
     beat_engine: Literal["librosa", "beat_this"] = "librosa",
     key_engine: Literal["rules", "skey"] = "rules",
+    chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
 ):
     filename = file.filename or "uploaded_file"
     # 1. サポートフォーマットの検証
@@ -268,7 +272,9 @@ def analyze_audio(
         # サビ検出は3手法を並走させ、比較できるようにする
         strategies: list[IAnalysisStrategy] = [
             BeatThisStrategy() if beat_engine == "beat_this" else SimpleBeatStrategy(),
-            ChordEstimationStrategy(engine=chord_engine or "hybrid"),
+            ChordEstimationStrategy(
+                engine=chord_engine or "hybrid", bass_weight=chord_bass_weight
+            ),
             SKeyStrategy() if key_engine == "skey" else KeyDetectionStrategy(),
             ChorusDetectionStrategy(),  # 手法A: RMS + スペクトル重心
             ChorusDetectionVocalStrategy(),  # 手法B: ボーカル分離 + 適応閾値

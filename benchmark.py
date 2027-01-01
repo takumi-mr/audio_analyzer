@@ -23,7 +23,10 @@ from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
-from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
+from analyzer.strategy.ChordEstimationStrategy import (
+    DEFAULT_BASS_WEIGHT,
+    ChordEstimationStrategy,
+)
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
@@ -449,6 +452,7 @@ def run_benchmark(
     split: str = "all",
     strategies_to_eval: list[str] | None = None,
     chord_engine: str = "hybrid",
+    chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
     no_separation: bool = False,
     musdb_separation: bool = False,
     max_tracks: int | None = None,
@@ -502,7 +506,9 @@ def run_benchmark(
     if "beat" in strategies_to_eval:
         strategy_instances.append(SimpleBeatStrategy())
     if "chord" in strategies_to_eval:
-        strategy_instances.append(ChordEstimationStrategy(engine=chord_engine))
+        strategy_instances.append(
+            ChordEstimationStrategy(engine=chord_engine, bass_weight=chord_bass_weight)
+        )
     if "chorus" in strategies_to_eval:
         strategy_instances.append(ChorusDetectionBeatSSMStrategy())
 
@@ -932,6 +938,12 @@ def main():
         help="コード認識エンジン (hybrid: BTC Transformer + YIN [推奨], btc: BTC単体, heuristic: ルールベースHMM)",
     )
     parser.add_argument(
+        "--chord-bass-weight",
+        type=float,
+        default=DEFAULT_BASS_WEIGHT,
+        help="コードのルートをベースに寄せる強さ (既定: %(default)s。1.0程度まで下げると細かい変化が減る。btc では無効)",
+    )
+    parser.add_argument(
         "--no-separation",
         action="store_true",
         help="Demucs音源分離をスキップして直接解析 (高速)",
@@ -956,6 +968,7 @@ def main():
         split=args.split,
         strategies_to_eval=selected_strategies,
         chord_engine=args.chord_engine,
+        chord_bass_weight=args.chord_bass_weight,
         no_separation=args.no_separation,
         musdb_separation=args.musdb_separation,
         max_tracks=args.max_tracks,

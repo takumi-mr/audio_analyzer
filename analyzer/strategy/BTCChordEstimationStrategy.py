@@ -4,6 +4,7 @@ import librosa
 import numpy as np
 import torch
 
+from analyzer.bass_notes import beat_bass_notes
 from analyzer.beat_grid import shared_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
@@ -228,42 +229,16 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
         total_frames = probs_all.shape[0]
         frame_timestamps = np.arange(total_frames) * frame_sec
 
-        # 5. 【超高速 YIN ベース最低音F0追跡】(オンコード判定用)
+        # 5. 拍ごとのベース音 (オンコード判定用)
         beat_bass_pitches: list[int | None] = [None] * n_beats
         if has_bass:
-            y_bass = signals["target_bass"].data
-            sr_bass = signals["target_bass"].sample_rate
+            bass = signals["target_bass"]
             try:
-                sr_down = 4000
-                y_bass_down = librosa.resample(
-                    y_bass, orig_sr=sr_bass, target_sr=sr_down
+                beat_bass_pitches = beat_bass_notes(
+                    bass.data, bass.sample_rate, beat_times, total_duration
                 )
-                hop_yin = 64
-                f0_bass = librosa.yin(
-                    y_bass_down,
-                    fmin=float(librosa.note_to_hz("C1")),  # 32.7 Hz
-                    fmax=float(librosa.note_to_hz("C4")),  # 261.6 Hz
-                    sr=sr_down,
-                    hop_length=hop_yin,
-                )
-                yin_times = librosa.frames_to_time(
-                    np.arange(len(f0_bass)), sr=sr_down, hop_length=hop_yin
-                )
-
-                for b_idx in range(n_beats):
-                    t_st = beat_times[b_idx]
-                    t_en = (
-                        beat_times[b_idx + 1] if b_idx + 1 < n_beats else total_duration
-                    )
-                    mask = (yin_times >= t_st) & (yin_times < t_en)
-                    seg = f0_bass[mask]
-                    valid = seg[(seg >= 30.0) & (seg <= 300.0)]
-                    if len(valid) > 0:
-                        med_f0 = float(np.median(valid))
-                        midi_val = round(librosa.hz_to_midi(med_f0))
-                        beat_bass_pitches[b_idx] = midi_val % 12
             except Exception as e:
-                print(f"[Warning: BTCChord] Fast YIN bass tracking fallback: {e}")
+                print(f"[Warning: BTCChord] ベース音の推定に失敗しました: {e}")
 
         # 6. 【ビート同期プーリング (Beat-synchronous Pooling)】
         # 各ビート区間のフレーム事後確率を平均し、最も確信度の高いコードを選択
