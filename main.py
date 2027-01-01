@@ -77,6 +77,11 @@ def main(cli_args: list[str] | None = None) -> None:
         help="コードのルートをベースに寄せる強さ (既定: %(default)s。1.0程度まで下げると細かい変化が減る。btc では無効)",
     )
     parser.add_argument(
+        "--ignore-passing-bass",
+        action="store_true",
+        help="小節の途中で1拍だけ動くベースにつられたコード変化を抑える (小節頭が必要なため beat_this の拍でのみ有効。btc では無効)",
+    )
+    parser.add_argument(
         "--genre-engine",
         choices=["auto", "ast", "heuristic"],
         default="auto",
@@ -151,7 +156,9 @@ def main(cli_args: list[str] | None = None) -> None:
         "sliding-beat": SlidingWindowBeatStrategy,
         "key": SKeyStrategy if args.key_engine == "skey" else KeyDetectionStrategy,
         "chord": lambda: ChordEstimationStrategy(
-            engine=args.chord_engine, bass_weight=args.chord_bass_weight
+            engine=args.chord_engine,
+            bass_weight=args.chord_bass_weight,
+            ignore_passing_bass=args.ignore_passing_bass,
         ),
         "chord-btc": BTCChordEstimationStrategy,
         "chorus": ChorusDetectionStrategy,

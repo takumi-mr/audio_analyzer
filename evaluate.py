@@ -136,6 +136,7 @@ def analyze_song(
     signals: dict[str, AudioSignal],
     chord_engine: str = "hybrid",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
+    ignore_passing_bass: bool = False,
 ) -> dict[str, Any]:
     """1曲を各方式で解析する。返り値の variants は 方式名 -> 項目 -> 推定値"""
     errors: dict[str, str] = {}
@@ -150,7 +151,9 @@ def analyze_song(
         """拍の検出結果を引き継いで、コード・キー・サビを解析する"""
         chord = run(
             f"{tag}/chord",
-            ChordEstimationStrategy(chord_engine, chord_bass_weight),
+            ChordEstimationStrategy(
+                chord_engine, chord_bass_weight, ignore_passing_bass
+            ),
             beat,
         )
         context = {**beat, **chord}
@@ -457,6 +460,8 @@ def analyze_folder(
     if args.chord_bass_weight != DEFAULT_BASS_WEIGHT:
         # 既定値では記録しない (以前の解析結果をそのまま再利用できるようにする)
         settings["chord_bass_weight"] = args.chord_bass_weight
+    if args.ignore_passing_bass:
+        settings["ignore_passing_bass"] = True
 
     def done(name: str) -> bool:
         # 失敗した処理がある曲は、環境を直したあとの再実行でやり直す
@@ -487,7 +492,10 @@ def analyze_folder(
                 signals = audio_filter.apply(signals)
             free_gpu()
             prediction = analyze_song(
-                signals, args.chord_engine, args.chord_bass_weight
+                signals,
+                args.chord_engine,
+                args.chord_bass_weight,
+                args.ignore_passing_bass,
             )
             grid = prediction["variants"].get("beat_this", {})
             if not args.no_clicks and grid.get("beats"):
@@ -579,6 +587,7 @@ def main(cli_args: list[str] | None = None) -> None:
         "--chord-engine", choices=["hybrid", "btc", "heuristic"], default="hybrid"
     )
     parser.add_argument("--chord-bass-weight", type=float, default=DEFAULT_BASS_WEIGHT)
+    parser.add_argument("--ignore-passing-bass", action="store_true")
     parser.add_argument(
         "--no-clicks", action="store_true", help="拍の確認用音声を書き出さない"
     )

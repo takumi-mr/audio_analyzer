@@ -118,6 +118,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
 - `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。
 - `--chord-engine` (`hybrid` / `btc` / `heuristic`, デフォルト: `hybrid`): コード推定の方式。`heuristic` は学習済みモデルを使いません。
 - `--chord-bass-weight` (デフォルト: `3.5`): コードのルートをベースに寄せる強さ。`1.0` 程度まで下げると、ベースの動きにつられた細かいコード変化が減り、分数コードは増えます。`btc` では使いません。
+- `--ignore-passing-bass`: 小節の途中で1拍だけ動くベースにつられたコード変化を抑えます。小節頭の情報を使うため、`--beat-engine beat_this` のときだけ働きます。`btc` では使いません。
 - `--genre-engine` (`auto` / `ast` / `heuristic`, デフォルト: `auto`): ジャンル推定の方式。`auto` は AST を試し、使えなければルールベースに切り替えます。
 - `-r`, `--reference`: 類似度計算用の比較対象音声ファイルのパス。
 - `--no-separation`: AI音源分離 (Demucs) をスキップして直接解析します (高速)。
@@ -215,7 +216,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `3.5`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `3.5`)、`ignore_passing_bass` (既定 `false`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 

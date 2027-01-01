@@ -6,11 +6,39 @@ import torch
 from torch import nn
 
 from analyzer.bass_notes import beat_bass_notes
-from analyzer.beat_grid import shared_beats, tempo_from_beats
+from analyzer.beat_grid import shared_beats, shared_downbeats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
 DEFAULT_BASS_WEIGHT = 3.5
+_LIGHT_BASS_WEIGHT = 1.0  # 経過音の判定で比べる、ベースに引っ張られにくい重み
+_DOWNBEAT_TOLERANCE = 0.05  # 拍を小節頭とみなす時刻の差 (秒)
+
+
+def replace_passing_chords(
+    path: np.ndarray,
+    light_path: np.ndarray,
+    is_downbeat: np.ndarray,
+    chord_tones: np.ndarray,
+) -> np.ndarray:
+    """
+    ベースが1拍だけ動いたために変わったコードを、前後のコードに戻す。
+
+    path は通常のコード列、light_path はベースの重みを下げたコード列 (コードの番号)。
+    小節の途中で1拍だけ変わり、light_path が前か次のコードと同じ拍だけを置き換える。
+    共通音が2つ未満なら、ベースの経過音ではなく本物のコード (例: D → A → Bm の A)
+    とみなして残す。chord_tones は (コード数, 12) の真偽値。
+    """
+    result = path.copy()
+    for i in range(1, len(path) - 1):
+        before, chord, after, light = path[i - 1], path[i], path[i + 1], light_path[i]
+        if is_downbeat[i] or chord in (before, after):
+            continue
+        if light not in (before, after):
+            continue
+        if np.sum(chord_tones[chord] & chord_tones[light]) >= 2:
+            result[i] = light
+    return result
 
 
 class ChordEstimationStrategy(IAnalysisStrategy):
@@ -38,11 +66,16 @@ class ChordEstimationStrategy(IAnalysisStrategy):
     """
 
     def __init__(
-        self, engine: str = "hybrid", bass_weight: float = DEFAULT_BASS_WEIGHT
+        self,
+        engine: str = "hybrid",
+        bass_weight: float = DEFAULT_BASS_WEIGHT,
+        ignore_passing_bass: bool = False,
     ) -> None:
         self.engine = engine.lower()
         # 大きいほど、コードのルートがベースの動きに引っ張られる (engine="btc" では未使用)
         self.bass_weight = bass_weight
+        # 1拍だけのベースの動きでコードを変えない (小節頭が必要。engine="btc" では未使用)
+        self.ignore_passing_bass = ignore_passing_bass
         self.btc_strategy = None
         self.btc_model = None
         self.btc_mean = 0.0
@@ -336,6 +369,7 @@ class ChordEstimationStrategy(IAnalysisStrategy):
 
         # 初期類似度行列の計算
         similarities = torch.mm(self.templates_t, chroma_norm)  # (144, n_beats)
+        root_attn: torch.Tensor | None = None  # 各コードのルートに対するベースの強さ
 
         # ---- 5. 【超高速YINベース音追跡 ＆ ベースルートアテンションゲート】 ----
         beat_bass_pitches: list[int | None] = [None] * n_beats
@@ -372,8 +406,8 @@ class ChordEstimationStrategy(IAnalysisStrategy):
             bass_attn = torch.softmax(bass_t / 0.15, dim=0)  # (12, n_beats)
 
             # 予測コードテンプレートの各ルート音に対応するアテンション重みを抽出し、類似度にゲート加算
-            boost_matrix = bass_attn[self.chord_roots_t, :] * self.bass_weight
-            similarities = similarities + boost_matrix
+            root_attn = bass_attn[self.chord_roots_t, :]
+            similarities = similarities + root_attn * self.bass_weight
 
         # ---- 5.5 【BTC Transformer 深層学習事後確率テンソル射影融合】 ----
         if engine_to_use == "hybrid" and self.btc_model is not None:
@@ -622,8 +656,12 @@ class ChordEstimationStrategy(IAnalysisStrategy):
         scale_factor = 25.0
         combined_priors = self.priors_t * functional_priors.unsqueeze(1)
         log_priors = torch.log(combined_priors)
-        log_prob = (similarities * scale_factor) + log_priors
-        prob_np = torch.softmax(log_prob, dim=0).cpu().numpy()
+
+        def chord_probabilities(scores: torch.Tensor) -> np.ndarray:
+            log_prob = (scores * scale_factor) + log_priors
+            return torch.softmax(log_prob, dim=0).cpu().numpy()
+
+        prob_np = chord_probabilities(similarities)
 
         # ---- 7. 【音楽理論に基づくHMMダイアトニック遷移確率行列】 ----
         # 基本の自己遷移確率 (1拍単位で不要に変化するのを防ぐ)
@@ -702,7 +740,23 @@ class ChordEstimationStrategy(IAnalysisStrategy):
             )
 
         # 8. Viterbiデコーディング
-        path = librosa.sequence.viterbi(prob_np, transition_matrix)
+        path = np.asarray(librosa.sequence.viterbi(prob_np, transition_matrix))
+
+        downbeats = shared_downbeats(params) if beats is not None else None
+        if (
+            self.ignore_passing_bass
+            and root_attn is not None
+            and downbeats is not None
+            and self.bass_weight > _LIGHT_BASS_WEIGHT
+        ):
+            light = similarities - root_attn * (self.bass_weight - _LIGHT_BASS_WEIGHT)
+            light_path = np.asarray(
+                librosa.sequence.viterbi(chord_probabilities(light), transition_matrix)
+            )
+            gaps = np.abs(beat_times[:n_beats, None] - downbeats[None, :]).min(axis=1)
+            path = replace_passing_chords(
+                path, light_path, gaps < _DOWNBEAT_TOLERANCE, self.templates > 0
+            )
 
         # 9. オンコード (分数コード / 転回形) のデコード
         beat_chord_info: list[dict[str, Any]] = []

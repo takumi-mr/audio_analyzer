@@ -227,6 +227,7 @@ def analyze_audio(
     beat_engine: Literal["librosa", "beat_this"] = "librosa",
     key_engine: Literal["rules", "skey"] = "rules",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
+    ignore_passing_bass: bool = False,
 ):
     filename = file.filename or "uploaded_file"
     # 1. サポートフォーマットの検証
@@ -273,7 +274,9 @@ def analyze_audio(
         strategies: list[IAnalysisStrategy] = [
             BeatThisStrategy() if beat_engine == "beat_this" else SimpleBeatStrategy(),
             ChordEstimationStrategy(
-                engine=chord_engine or "hybrid", bass_weight=chord_bass_weight
+                engine=chord_engine or "hybrid",
+                bass_weight=chord_bass_weight,
+                ignore_passing_bass=ignore_passing_bass,
             ),
             SKeyStrategy() if key_engine == "skey" else KeyDetectionStrategy(),
             ChorusDetectionStrategy(),  # 手法A: RMS + スペクトル重心
