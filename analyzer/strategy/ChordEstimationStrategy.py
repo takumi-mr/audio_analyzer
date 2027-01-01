@@ -10,7 +10,8 @@ from analyzer.beat_grid import shared_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
-DEFAULT_BASS_WEIGHT = 3.5
+# 正解のある12曲で 3.5 / 2.0 / 1.0 / 0.3 を比べて決めた (README「解析精度の現状」)
+DEFAULT_BASS_WEIGHT = 1.0
 
 
 class ChordEstimationStrategy(IAnalysisStrategy):

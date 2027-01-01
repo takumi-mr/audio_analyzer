@@ -74,7 +74,7 @@ def main(cli_args: list[str] | None = None) -> None:
         "--chord-bass-weight",
         type=float,
         default=DEFAULT_BASS_WEIGHT,
-        help="コードのルートをベースに寄せる強さ (既定: %(default)s。1.0程度まで下げると細かい変化が減る。btc では無効)",
+        help="コードのルートをベースに寄せる強さ (既定: %(default)s。上げるとベースの動きに合わせて細かく変わる。btc では無効)",
     )
     parser.add_argument(
         "--genre-engine",
