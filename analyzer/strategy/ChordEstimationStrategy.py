@@ -406,8 +406,9 @@ class ChordEstimationStrategy(IAnalysisStrategy):
             bass_attn = torch.softmax(bass_t / 0.15, dim=0)  # (12, n_beats)
 
             # 予測コードテンプレートの各ルート音に対応するアテンション重みを抽出し、類似度にゲート加算
-            root_attn = bass_attn[self.chord_roots_t, :]
-            similarities = similarities + root_attn * self.bass_weight
+            bass_on_root = bass_attn[self.chord_roots_t, :]
+            similarities = similarities + bass_on_root * self.bass_weight
+            root_attn = bass_on_root
 
         # ---- 5.5 【BTC Transformer 深層学習事後確率テンソル射影融合】 ----
         if engine_to_use == "hybrid" and self.btc_model is not None:
