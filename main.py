@@ -7,7 +7,11 @@ from analyzer.filter.CompressorFilter import CompressorFilter
 
 # フィルターのインポート
 from analyzer.filter.IAudioFilter import IAudioFilter
-from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
+from analyzer.filter.SourceSeparatorFilter import (
+    DEFAULT_SEPARATION_MODEL,
+    SEPARATION_MODELS,
+    SourceSeparatorFilter,
+)
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.AudioSimilarityStrategy import AudioSimilarityStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
@@ -110,6 +114,12 @@ def main(cli_args: list[str] | None = None) -> None:
         help="DemucsによるAI音源分離フィルターをスキップします",
     )
     parser.add_argument(
+        "--separation-model",
+        choices=SEPARATION_MODELS,
+        default=DEFAULT_SEPARATION_MODEL,
+        help="音源分離のモデル (htdemucs_ft: 4ステム・約4倍の時間, htdemucs_6s: ギターとピアノも分ける。既定: %(default)s)",
+    )
+    parser.add_argument(
         "--cutoff",
         type=float,
         default=150.0,
@@ -138,7 +148,9 @@ def main(cli_args: list[str] | None = None) -> None:
     filters: list[IAudioFilter] = []
     if not args.no_separation:
         # Demucsによる音源分離を適用
-        filters.append(SourceSeparatorFilter(target_key="target"))
+        filters.append(
+            SourceSeparatorFilter(target_key="target", model_name=args.separation_model)
+        )
 
     # ドラム/低域アタック強調フィルター
     filters.append(BandSplitterFilter(target_key="target_drums", cutoff_hz=args.cutoff))

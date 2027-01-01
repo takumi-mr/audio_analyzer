@@ -21,7 +21,11 @@ import numpy as np
 from analyzer.filter.BandSplitterFilter import BandSplitterFilter
 from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
-from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
+from analyzer.filter.SourceSeparatorFilter import (
+    DEFAULT_SEPARATION_MODEL,
+    SEPARATION_MODELS,
+    SourceSeparatorFilter,
+)
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import (
@@ -457,6 +461,7 @@ def run_benchmark(
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
     beat_engine: str = "beat_this",
     no_separation: bool = False,
+    separation_model: str = DEFAULT_SEPARATION_MODEL,
     musdb_separation: bool = False,
     max_tracks: int | None = None,
     verbose: bool = False,
@@ -497,7 +502,9 @@ def run_benchmark(
     # フィルターチェーン
     filters: list[IAudioFilter] = []
     if not no_separation:
-        filters.append(SourceSeparatorFilter(target_key="target"))
+        filters.append(
+            SourceSeparatorFilter(target_key="target", model_name=separation_model)
+        )
     filters.append(BandSplitterFilter(target_key="target_drums", cutoff_hz=150.0))
     filters.append(
         CompressorFilter(target_key="target_drums_low", threshold=0.2, ratio=3.0)
@@ -959,6 +966,12 @@ def main():
         help="拍の検出方式",
     )
     parser.add_argument(
+        "--separation-model",
+        choices=SEPARATION_MODELS,
+        default=DEFAULT_SEPARATION_MODEL,
+        help="音源分離のモデル (htdemucs_ft: 4ステム・約4倍の時間, htdemucs_6s: ギターとピアノも分ける。既定: %(default)s)",
+    )
+    parser.add_argument(
         "--no-separation",
         action="store_true",
         help="Demucs音源分離をスキップして直接解析 (高速)",
@@ -986,6 +999,7 @@ def main():
         chord_bass_weight=args.chord_bass_weight,
         beat_engine=args.beat_engine,
         no_separation=args.no_separation,
+        separation_model=args.separation_model,
         musdb_separation=args.musdb_separation,
         max_tracks=args.max_tracks,
         verbose=args.verbose,

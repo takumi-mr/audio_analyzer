@@ -91,6 +91,17 @@ class TestGenreTransformer(unittest.TestCase):
         self.assertEqual(result.time_ratio, 1.0)
         np.testing.assert_allclose(mixdown(result.stems), mixdown(stems), atol=0.01)
 
+    def test_guitar_and_piano_are_processed_as_accompaniment(self):
+        """ギターとピアノが原音のまま残らず、other と同じ加工を受けること"""
+        stems = make_stems()
+        six = {**stems, "guitar": stems["other"], "piano": stems["other"]}
+        for genre in ("rock", "ambient"):
+            out = GenreTransformer().transform(six, SR, genre, [], tempo_bpm=120.0)
+            np.testing.assert_allclose(out.stems["guitar"], out.stems["piano"])
+            np.testing.assert_allclose(
+                out.stems["guitar"], out.stems["other"], atol=1e-5
+            )
+
     def test_silence_and_missing_chords(self):
         silent = {"other": np.zeros((2, SR * 5), dtype=np.float32)}
         result = GenreTransformer().transform(silent, SR, "rock")

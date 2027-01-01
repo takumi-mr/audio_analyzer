@@ -15,7 +15,7 @@
 ## 🌟 主な機能
 
 ### 1. 前処理 (音源分離・フィルター)
-- **Demucs 音源分離**: ステレオの定位を保ったまま「ボーカル」「ドラム」「ベース」「その他」の4ステムに分けます。
+- **Demucs 音源分離**: ステレオの定位を保ったまま「ボーカル」「ドラム」「ベース」「その他」の4ステムに分けます。`htdemucs_6s` を選ぶと、「その他」からギターとピアノも分けます。
 - **簡易ステム分割**: Demucs を使わず、打楽器・低域・その他の3ステムに短時間で分けます。ボーカルは「その他」に含まれます。Web UI の「高速・簡易」と `remix.py --no-separation` で使います。
 - **ドラム強調**: 分離したドラムから低域を取り出し、コンプレッサーをかけます。
 
@@ -124,6 +124,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
 - `--genre-engine` (`auto` / `ast` / `heuristic`, デフォルト: `auto`): ジャンル推定の方式。`auto` は AST を試し、使えなければルールベースに切り替えます。
 - `-r`, `--reference`: 類似度計算用の比較対象音声ファイルのパス。
 - `--no-separation`: AI音源分離 (Demucs) をスキップして直接解析します (高速)。
+- `--separation-model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`, デフォルト: `htdemucs`): 音源分離のモデル。精度と時間の違いは「[音源分離モデルの比較](#音源分離モデルの比較)」を参照してください。初回は重みをダウンロードします。
 - `--cutoff`: ドラム低域抽出用フィルターの遮断周波数 (Hz, デフォルト: 150.0)。
 - `--threshold`: アタック音強調コンプレッサーの閾値 (デフォルト: 0.2)。
 - `--ratio`: コンプレッサーの比率 (デフォルト: 3.0)。
@@ -226,7 +227,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。拍とキーの方式、音源分離のモデルは、今のところ Web UI の画面からは選べません。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 
@@ -245,6 +246,7 @@ Web UI の「ジャンル変換」から選ぶか、CLIで実行します。
 python remix.py -i song.mp3 -g lofi -o song_lofi.wav
 python remix.py -i song.mp3 -g dance --intensity 0.6        # 控えめに変換
 python remix.py -i song.mp3 -g rock --no-separation         # Demucsを使わず高速に
+python remix.py -i song.mp3 -g rock --separation-model htdemucs_6s  # ギターとピアノも分けて変換
 python remix.py -i song.mp3 -g jazz --beat-engine librosa  # 学習済みモデルを使わずに拍を検出する
 ```
 
@@ -479,6 +481,24 @@ python evaluate.py songs
 - 1拍のコードは今も約3分の2を見逃します。BTC が前後のコードと答えることが主な原因です。
 - 解析時間は RTX 3070 で1曲あたり約3秒増えます。CPU ではさらに長くかかります。
 
+### 音源分離モデルの比較
+
+`--separation-model` ごとに、同じ曲を解析した結果です。
+
+| 指標 | **`htdemucs` (既定)** | `htdemucs_ft` | `htdemucs_6s` |
+| :--- | :---: | :---: | :---: |
+| コードのルートと長短 (11曲) | 86.1% | 86.3% | 85.8% |
+| 7th まで含めたコードの完全一致 (11曲) | 68.2% | 69.9% | 69.2% |
+| キー (22曲) | 21曲 | 21曲 | 21曲 |
+| サビ (20曲、F値) | 79.2% | 75.7% | 78.9% |
+| 約4分の曲の分離時間 (RTX 3070) | 約6秒 | 約23秒 | 約6秒 |
+| 分かれるステム | 4 | 4 | 6 |
+
+- 解析の精度には大きな差がないため、既定は `htdemucs` のままです。`htdemucs_6s` は、ギターやピアノだけを聴く・消す・配置する用途に向いています。
+- サビの差は少数の曲によるものです。`htdemucs_ft` は1曲で 72%→18% に下がりました。サビ検出の重みは `htdemucs` の結果で選んだため、既定のモデルに有利な比較です。
+- `htdemucs_6s` でも、解析にはギターとピアノを足し戻した伴奏を使います。ピアノの分離は質が低いと[配布元が説明しています](https://github.com/adefossez/demucs)。
+- 分離した音そのものの質 (SDR) は測っていません。
+
 ---
 
 ## 🔮 今後の拡張ロードマップ (TODO)
@@ -489,9 +509,8 @@ python evaluate.py songs
 - [ ] **小節頭を使ったコード遷移の制約**: 弱拍 (2拍・4拍) での不要なコード変化を抑え、細切れの判定を減らす。小節頭の検出は `--beat-engine beat_this` で実装済みで、サビの境界とジャンル変換には使っているが、コード推定では未使用。
 
 ### 2. SOTA 音源分離モデルの統合 (Phase 4: TODO)
-- [ ] **htdemucs_ft (Fine-tuned Demucs 4-stem)**: 微細な残響や低域のにじみを抑えた高SDRステム抽出。
 - [ ] **BS-Roformer (Band-Split RoPE Transformer)**: ボーカルおよびドラムの境界アーティファクトを極限まで低減。
-- [ ] **音源分離モデルの選択オプション**: `--separation-model [htdemucs|htdemucs_ft|roformer]` のCLI/API対応。
+- [ ] **Web UI での音源分離モデルの選択**: CLI と API は `--separation-model` / `separation_model` で対応済み。
 
 ---
 

@@ -1221,9 +1221,14 @@
             vocals: { label: 'ボーカル', color: '#ff5c9e' },
             drums: { label: 'ドラム', color: '#ffb84d' },
             bass: { label: 'ベース', color: '#5dde7a' },
+            guitar: { label: 'ギター', color: '#ff8a5c' },
+            piano: { label: 'ピアノ', color: '#8fa8ff' },
             other: { label: '伴奏', color: '#00e5ff' },
             synth: { label: '追加シンセ', color: '#c78bff' },
         };
+        // 6ステムの分離では、other はギターとピアノを除いた残りになる
+        const stemLabel = (name) =>
+            name === 'other' && audioPlayer.stemNames.includes('guitar') ? 'その他' : STEMS[name].label;
         const sceneButtons = {};
         const roomButtons = {};
         const orbitSpeed = $('orbit-speed');
@@ -1295,7 +1300,7 @@
             const orbit = Number(orbitSpeed.value);
             // 回転対象のない配置で動かしたときは、低音のドラムとベース以外を回す
             if (orbit && !Object.values(settings.stems).some((s) => s.orbits)) {
-                ['vocals', 'other', 'synth'].forEach((n) => { settings.stems[n].orbits = true; });
+                ['vocals', 'guitar', 'piano', 'other', 'synth'].forEach((n) => { settings.stems[n].orbits = true; });
             }
             audioPlayer.updateSettings({ orbit });
             syncSpatialControls();
@@ -1321,7 +1326,7 @@
                 const title = element('div', 'stem-name');
                 const dot = element('span', 'stem-dot');
                 dot.style.background = STEMS[name].color;
-                title.append(dot, STEMS[name].label);
+                title.append(dot, stemLabel(name));
 
                 const toggles = element('div', 'stem-buttons');
                 for (const [key, label] of [['muted', 'ミュート'], ['solo', 'ソロ']]) {
@@ -1405,7 +1410,7 @@
                 mapCtx.arc(x, y, name === draggedStem ? 11 : 8, 0, Math.PI * 2);
                 mapCtx.fill();
                 mapCtx.fillStyle = '#f0f3ff';
-                mapCtx.fillText(STEMS[name].label, Math.min(Math.max(x, 32), size - 32), y < 24 ? y + 24 : y - 14);
+                mapCtx.fillText(stemLabel(name), Math.min(Math.max(x, 32), size - 32), y < 24 ? y + 24 : y - 14);
             }
             mapCtx.globalAlpha = 1;
         }

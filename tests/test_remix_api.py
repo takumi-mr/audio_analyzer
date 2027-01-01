@@ -71,6 +71,35 @@ class TestRemixApi(unittest.TestCase):
             422,
         )
 
+    def test_six_stem_model(self):
+        """6ステムで解析すると、ギターとピアノも保存して変換できること"""
+        used = []
+
+        def fake_apply(separator, signals):
+            used.append(separator.model_name)
+            mix = signals["target"]
+            names = "vocal drums bass other guitar piano other_rest".split()
+            return {**signals, **{f"target_{name}": mix for name in names}}
+
+        with patch.object(server.SourceSeparatorFilter, "apply", fake_apply):
+            analysis = self.client.post(
+                "/api/analyze?separation_model=htdemucs_6s&chord_engine=heuristic",
+                files={"file": ("song.wav", wav_bytes(), "audio/wav")},
+            ).json()
+        self.assertEqual(used, ["htdemucs_6s"])
+        names = {"vocals", "drums", "bass", "guitar", "piano", "other"}
+        self.assertEqual(set(analysis["stems"]), names)
+        result = self.client.post(
+            f"/api/tracks/{analysis['track_id']}/remix", json={"genre": "dance"}
+        ).json()
+        self.assertLessEqual(names, set(result["stems"]))
+
+        response = self.client.post(
+            "/api/analyze?separation_model=unknown",
+            files={"file": ("song.wav", wav_bytes(1.0), "audio/wav")},
+        )
+        self.assertEqual(response.status_code, 422)
+
     def test_unknown_or_unsafe_paths_are_rejected(self):
         for track in ("missing", "..", "%2e%2e", "a%5Cb"):
             response = self.client.post(

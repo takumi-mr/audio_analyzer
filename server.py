@@ -21,7 +21,10 @@ from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.FastStemFilter import FastStemFilter
 from analyzer.filter.HermonicSeparationFilter import HarmonicSeparationFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
-from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
+from analyzer.filter.SourceSeparatorFilter import (
+    DEFAULT_SEPARATION_MODEL,
+    SourceSeparatorFilter,
+)
 from analyzer.filter.StemExportFilter import StemExportFilter, write_stems
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
@@ -227,6 +230,9 @@ def analyze_audio(
     file: UploadFile = File(...),
     chord_engine: str | None = "hybrid",
     separation: Literal["demucs", "fast"] = "demucs",
+    separation_model: Literal[
+        "htdemucs", "htdemucs_ft", "htdemucs_6s"
+    ] = DEFAULT_SEPARATION_MODEL,
     beat_engine: Literal["librosa", "beat_this"] = "beat_this",
     key_engine: Literal["rules", "skey"] = "rules",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
@@ -258,7 +264,9 @@ def analyze_audio(
         # 音源分離およびドラムアタック強調前処理フィルター
         stem_export = StemExportFilter(_variant_dir(track_id, "original"))
         filters: list[IAudioFilter] = [
-            FastStemFilter() if separation == "fast" else SourceSeparatorFilter(),
+            FastStemFilter()
+            if separation == "fast"
+            else SourceSeparatorFilter(model_name=separation_model),
             stem_export,
             BandSplitterFilter(target_key="target_drums", cutoff_hz=150.0),
             CompressorFilter(target_key="target_drums_low", threshold=0.2, ratio=3.0),
