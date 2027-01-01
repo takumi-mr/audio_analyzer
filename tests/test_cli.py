@@ -23,6 +23,17 @@ class TestCLI(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_beats_are_tracked_only_when_needed(self):
+        cases = {
+            "genre": ["GenreClassificationStrategy"],
+            "chord": ["BeatThisStrategy", "ChordEstimationStrategy"],
+        }
+        for strategy, expected in cases.items():
+            with patch("main.AudioAnalyzer") as analyzer:
+                main(["-i", self.input_path, "-s", strategy, "--no-separation"])
+            used = analyzer.return_value.process_multi.call_args.args[1]
+            self.assertEqual([type(s).__name__ for s in used], expected)
+
     def test_cli_parsing_and_execution_all_no_sep(self):
         # 実際に main() を呼び出して、BPM, key を一括実行できるか検証
         # AI分離は無効（--no-separation）にする

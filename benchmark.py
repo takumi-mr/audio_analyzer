@@ -23,6 +23,7 @@ from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import (
     DEFAULT_BASS_WEIGHT,
     ChordEstimationStrategy,
@@ -453,6 +454,7 @@ def run_benchmark(
     strategies_to_eval: list[str] | None = None,
     chord_engine: str = "hybrid",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
+    beat_engine: str = "beat_this",
     no_separation: bool = False,
     musdb_separation: bool = False,
     max_tracks: int | None = None,
@@ -503,7 +505,12 @@ def run_benchmark(
     strategy_instances: list[IAnalysisStrategy] = []
     if "key" in strategies_to_eval:
         strategy_instances.append(KeyDetectionStrategy())
-    if "beat" in strategies_to_eval:
+    if beat_engine == "beat_this" and {"beat", "chord", "chorus"} & set(
+        strategies_to_eval
+    ):
+        # main.py と同じく、検出した拍をコードとサビの解析でも使う
+        strategy_instances.append(BeatThisStrategy(fallback=SimpleBeatStrategy()))
+    elif "beat" in strategies_to_eval:
         strategy_instances.append(SimpleBeatStrategy())
     if "chord" in strategies_to_eval:
         strategy_instances.append(
@@ -944,6 +951,12 @@ def main():
         help="コードのルートをベースに寄せる強さ (既定: %(default)s。上げるとベースの動きに合わせて細かく変わる。btc では無効)",
     )
     parser.add_argument(
+        "--beat-engine",
+        choices=["librosa", "beat_this"],
+        default="beat_this",
+        help="拍の検出方式",
+    )
+    parser.add_argument(
         "--no-separation",
         action="store_true",
         help="Demucs音源分離をスキップして直接解析 (高速)",
@@ -969,6 +982,7 @@ def main():
         strategies_to_eval=selected_strategies,
         chord_engine=args.chord_engine,
         chord_bass_weight=args.chord_bass_weight,
+        beat_engine=args.beat_engine,
         no_separation=args.no_separation,
         musdb_separation=args.musdb_separation,
         max_tracks=args.max_tracks,

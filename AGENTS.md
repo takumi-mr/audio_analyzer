@@ -51,6 +51,7 @@ python server.py                                      # http://127.0.0.1:8000
 - `process_multi` は strategy を順に実行し、それまでの結果を `params` として次へ渡します。**実行順に意味があります**。拍が最初で、コードはキーより前です (キー判定がコード進行を使うため)。
 - 同じ名前のキーは後の結果で上書きされます。手法ごとの結果は `chorus_sections_beat_ssm` のように名前を分けてください。
 - 拍が必要なときは `shared_beats(params)` を先に見て、`None` なら自前で検出します。拍を共有した場合と、しない場合の両方をテストしてください。以前、共有時だけ内部エラーになり、代替処理に隠れて気づけなかったことがあります。
+- 既定の拍は `BeatThisStrategy(fallback=SimpleBeatStrategy())` です。モデルを使えないと librosa に切り替わり、`beat_times` は出ません。比較評価では失敗に気づけるよう、`fallback` を渡さないでください。拍を使う strategy を足したら、`main.py` の `uses_beats` にも足してください。
 - 結果のキーは Web UI、`/api/tracks/{id}/remix`、`evaluate.py`、`benchmark.py` も読みます。名前を変えるときは全体を検索してください。
 
 ### 方式の追加

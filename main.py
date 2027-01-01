@@ -85,8 +85,8 @@ def main(cli_args: list[str] | None = None) -> None:
     parser.add_argument(
         "--beat-engine",
         choices=["librosa", "beat_this"],
-        default="librosa",
-        help="拍の検出方式 (beat_this: 学習済みモデル。拍と小節頭を全解析で共有する)",
+        default="beat_this",
+        help="拍の検出方式 (beat_this: 学習済みモデル。拍と小節頭を全解析で共有し、使えなければ librosa で代替する)",
     )
     parser.add_argument(
         "--key-engine",
@@ -145,8 +145,10 @@ def main(cli_args: list[str] | None = None) -> None:
 
     # 解析戦略の解決
     strategy_mapping = {
-        "beat": (
-            BeatThisStrategy if args.beat_engine == "beat_this" else SimpleBeatStrategy
+        "beat": lambda: (
+            BeatThisStrategy(fallback=SimpleBeatStrategy())
+            if args.beat_engine == "beat_this"
+            else SimpleBeatStrategy()
         ),
         "sliding-beat": SlidingWindowBeatStrategy,
         "key": SKeyStrategy if args.key_engine == "skey" else KeyDetectionStrategy,
@@ -168,7 +170,8 @@ def main(cli_args: list[str] | None = None) -> None:
     seen: set = set()
     selected_keys = [k for k in selected_keys if not (k in seen or seen.add(k))]
 
-    if args.beat_engine == "beat_this":
+    uses_beats = {"beat", "sliding-beat", "chord", "chord-btc", "chorus-beat-ssm"}
+    if args.beat_engine == "beat_this" and uses_beats & set(selected_keys):
         # 拍を共有するため必ず最初に実行する
         selected_keys = ["beat", *(k for k in selected_keys if k != "beat")]
 

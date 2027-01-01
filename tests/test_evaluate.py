@@ -17,7 +17,7 @@ CHORUS = [{"start_sec": 10.0, "end_sec": 20.0}]
 def prediction(key_a="C Major", key_b="C Major"):
     return {
         "variants": {
-            "current": {
+            "librosa": {
                 "tempo_bpm": 120.0,
                 "key": key_a,
                 "beats": BEATS,
@@ -83,7 +83,7 @@ class TestLabels(unittest.TestCase):
         self.assertEqual(labels[0]["key"], "A Minor")
         self.assertEqual(labels[0]["check_first"], [])
         metrics = evaluate.summarize(labels, predictions)["metrics"]
-        self.assertEqual(metrics["キー完全一致"]["current"]["mean"], 100.0)
+        self.assertEqual(metrics["キー完全一致"]["librosa"]["mean"], 100.0)
         self.assertEqual(metrics["キー完全一致"]["skey"]["mean"], 0.0)
         self.assertNotIn("beat_this", metrics["キー完全一致"])
 

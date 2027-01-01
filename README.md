@@ -25,7 +25,7 @@
 
 | 解析 | 従来の信号処理・ルールベース | 学習済みモデル |
 | :--- | :--- | :--- |
-| テンポ・拍 | librosa (既定) | [Beat This!](https://github.com/CPJKU/beat_this): 拍と小節頭を検出し、後続の解析と共有 |
+| テンポ・拍 | librosa | **[Beat This!](https://github.com/CPJKU/beat_this) (既定)**: 拍と小節頭を検出し、後続の解析と共有 |
 | キー | 低音・高音のクロマと、推定したコード進行との整合性で判定 (既定) | [S-KEY](https://github.com/deezer/skey) |
 | コード進行 | 音響特徴量 + HMM | **[BTC](https://github.com/jayg996/BTC-ISMIR19) とのハイブリッド**。分数コードにも対応 |
 | サビ | 拍に同期した自己類似行列 (CLI の既定)。Web UI は4手法を切り替えて比較でき、最初は音量ベースの結果を表示 | - (SongFormer は `evaluate.py` での比較専用) |
@@ -114,7 +114,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
   - `genre`: ジャンル推定
   - `similarity`: 類似度計算 *(`--reference` が必須)*
   - `all`: `beat` `chord` `key` `chorus-beat-ssm` `genre` をこの順に実行
-- `--beat-engine` (`librosa` / `beat_this`, デフォルト: `librosa`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。途中で倍・半分に切り替わった拍は、曲全体でそろえます。`-s` に `beat` がなくても最初に実行します。
+- `--beat-engine` (`librosa` / `beat_this`, デフォルト: `beat_this`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。途中で倍・半分に切り替わった拍は、曲全体でそろえます。拍を使う解析では、`-s` に `beat` がなくても最初に実行します。初回は重みをダウンロードし、モデルを使えないときは自動で `librosa` に切り替えます。
 - `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。
 - `--chord-engine` (`hybrid` / `btc` / `heuristic`, デフォルト: `hybrid`): コード推定の方式。`heuristic` は学習済みモデルを使いません。
 - `--chord-bass-weight` (デフォルト: `1.0`): コードのルートをベースに寄せる強さ。`3.5` 程度まで上げると、ベースの動きに合わせてコードが変わりやすくなり、分数コードは減ります。`btc` では使いません。
@@ -134,7 +134,7 @@ python main.py -i song.mp3 -o report.json
 
 #### 2. 拍とキーの推定に学習済みモデルを使う
 ```bash
-python main.py -i song.mp3 -o report.json --beat-engine beat_this --key-engine skey
+python main.py -i song.mp3 -o report.json --key-engine skey
 ```
 
 #### 3. 音源分離をスキップして高速にコード進行のみを特定
@@ -151,7 +151,7 @@ python main.py -i song_a.mp3 -r song_b.mp3 -s similarity
 
 ## 📄 出力結果
 
-実行した解析の結果を1つのJSONにまとめます。以下は `--beat-engine beat_this --key-engine skey` で実行した例の抜粋です (配列は途中を省略)。
+実行した解析の結果を1つのJSONにまとめます。以下は `--key-engine skey` で実行した例の抜粋です (配列は途中を省略)。
 
 ```json
 {
@@ -178,7 +178,7 @@ python main.py -i song_a.mp3 -r song_b.mp3 -s similarity
 }
 ```
 
-- `beat_times` と `downbeat_times` は `beat_this` を使ったときだけ出力します。既定の `librosa` では `time_signature` は常に `4/4` です。
+- `beat_engine` は実際に使った拍の検出方式です。`librosa` のときは `beat_times` と `downbeat_times` を出力せず、`time_signature` は常に `4/4` です。
 - サビ区間のキーは手法ごとに分かれます (`chorus` は `chorus_sections_rms`、`chorus-beat-ssm` は `chorus_sections_beat_ssm`)。
 
 ---
@@ -215,7 +215,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`librosa` / `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。拍とキーの方式は、今のところ Web UI の画面からは選べません。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 
@@ -234,7 +234,7 @@ Web UI の「ジャンル変換」から選ぶか、CLIで実行します。
 python remix.py -i song.mp3 -g lofi -o song_lofi.wav
 python remix.py -i song.mp3 -g dance --intensity 0.6        # 控えめに変換
 python remix.py -i song.mp3 -g rock --no-separation         # Demucsを使わず高速に
-python remix.py -i song.mp3 -g jazz --beat-engine beat_this  # 小節頭も検出して合わせる
+python remix.py -i song.mp3 -g jazz --beat-engine librosa  # 学習済みモデルを使わずに拍を検出する
 ```
 
 | ID | 内容 | 目標BPM |
@@ -338,7 +338,7 @@ python benchmark.py --musdb /path/to/musdb18hq --musdb-separation --max-tracks 5
 
 ## 🎯 手元の曲での評価 (evaluate.py)
 
-曲をフォルダに入れて実行すると、現行方式と学習済みモデルの方式を比べ、正解データの下書きを作ります。音源はPCの外へ送信されません。
+曲をフォルダに入れて実行すると、librosa による方式と学習済みモデルの方式を比べ、正解データの下書きを作ります。音源はPCの外へ送信されません。
 
 ```bash
 pip install -r requirements.txt
@@ -347,7 +347,7 @@ python evaluate.py songs
 
 | 比較する方式 | テンポ | キー | 拍 | 小節頭 | サビ |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `current`: 現行方式 | ○ | ○ | ○ | - | ○ |
+| `librosa`: librosa の拍とルールベースのキー判定 | ○ | ○ | ○ | - | ○ |
 | `beat_this`: [Beat This!](https://github.com/CPJKU/beat_this) の拍を全解析で共有 | ○ | ○ | ○ | ○ | ○ |
 | `skey`: [S-KEY](https://github.com/deezer/skey) | - | ○ | - | - | - |
 | `songformer`: [SongFormer](https://github.com/ASLP-lab/SongFormer) (`--songformer` 指定時) | - | - | - | - | ○ |
@@ -376,16 +376,29 @@ python evaluate.py songs
 
 ## 📈 解析精度の現状
 
-付属のテスト用音源 (`--split test`) で測った現行方式の値です。**合成音源2曲 (各10〜20秒) だけの結果**なので、市販曲での精度を示すものではありません。実際の精度は上記の `evaluate.py` で手元の曲を使って確かめてください。
+付属のテスト用音源 (`--split test`) で測った、既定の設定での値です。**合成音源2曲 (各10〜20秒) だけの結果**なので、市販曲での精度を示すものではありません。実際の精度は上記の `evaluate.py` で手元の曲を使って確かめてください。
 
 | 解析項目 | 指標 | 音源分離あり | 音源分離なし |
 | :--- | :--- | :---: | :---: |
-| コード進行 | Exact WCSR | 97.5〜99.6% | 97.5% |
+| コード進行 | Exact WCSR | 97.5% | 97.5% |
 | 主キー判定 | 完全一致 | 50% (2曲中1曲) | 50% (2曲中1曲) |
-| テンポ / BPM | ±4% | 100% (2曲中2曲) | 50% (2曲中1曲) |
-| サビ検出 | F1 | 72.1% | 40.4% |
+| テンポ / BPM | ±4% | 100% (2曲中2曲) | 100% (2曲中2曲) |
+| サビ検出 | F1 | 41.4% | 46.8% |
 
 「音源分離あり」は3回測った結果です。`benchmark.py` は Demucs の乱数を固定していないため、実行のたびに値が少し変わることがあります。
+
+### 市販曲での拍の検出
+
+ビートルズの曲で `--beat-engine` を比べた結果です。
+
+| 指標 | `librosa` | `beat_this` (既定) |
+| :--- | :---: | :---: |
+| 拍の一致 (F値、±70ms、11曲) | 68.7% | **89.6%** |
+| コードのルートと長短 (12曲) | 78.9% | **84.0%** |
+| サビ検出 (F値、6曲) | **54.7%** | 50.7% |
+
+- 条件は下のコード進行と同じです。拍とサビの正解は Isophonics の注釈で、サビは `refrain` の区間です。拍は、位置合わせの誤差を除くため、20秒ごとに±0.15秒の範囲で最も合う位置にそろえて採点しました。
+- サビ検出だけは `beat_this` の拍でやや下がります。合成音源でも、バラード1曲でサビを外すようになりました (拍は正しく検出しています)。
 
 ### 市販曲でのコード進行
 
