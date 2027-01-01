@@ -932,7 +932,13 @@
             // パネル値の設定
             valBpm.innerText = Math.round(data.tempo_bpm || 0);
             valKey.innerText = data.estimated_key || 'Unknown';
-            valKeyConf.innerText = `Confidence: ${(data.key_confidence || 0).toFixed(2)}`;
+            const keySegments = data.key_segments || [];
+            valKeyConf.innerText = keySegments.length > 1
+                ? '転調: ' + keySegments.map((k) => {
+                    const sec = Math.floor(k.start_sec);
+                    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} ${k.key}`;
+                }).join(' → ')
+                : `Confidence: ${(data.key_confidence || 0).toFixed(2)}`;
             valGenre.innerText = data.detected_genre || 'Unknown';
 
             // タイムライン構築

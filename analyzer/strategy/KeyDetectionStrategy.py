@@ -1,9 +1,11 @@
+import itertools
 from typing import Any
 
 import librosa
 import numpy as np
 
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.key_segments import HOP_SEC, WINDOW_SEC, refine_boundary, track_keys
 from model.AudioSignal import AudioSignal
 
 # 終止形の加点の重み。加点の合計をコードの変わり目の数で割ってから掛ける
@@ -196,6 +198,78 @@ class KeyDetectionStrategy(IAnalysisStrategy):
                     scores[(tonic_idx, "Major")] += 0.25 * unit
 
         return scores
+
+    def _fit_vector(self, chords: list[dict[str, Any]]) -> np.ndarray:
+        """24調 (長調12、短調12の順) へのコード進行の適合度"""
+        scores = self._score_chords_for_keys(chords)
+        return np.array([scores[(i, m)] for m in ("Major", "Minor") for i in range(12)])
+
+    def _key_segments(
+        self,
+        chroma_bass: np.ndarray,
+        chroma_treble: np.ndarray,
+        chroma_full: np.ndarray,
+        duration: float,
+        chords: list[dict[str, Any]],
+        main_key: str,
+    ) -> list[dict[str, Any]]:
+        """
+        曲全体と同じ考え方の点数を短い窓ごとに求め、曲の途中での転調を探す。
+        転調がなければ、曲全体のキーを1区間として返す。
+        """
+        profiles = np.array(
+            [np.roll(self.major_profile, i) for i in range(12)]
+            + [np.roll(self.minor_profile, i) for i in range(12)]
+        )
+        profiles /= np.linalg.norm(profiles, axis=1, keepdims=True)
+
+        def correlation(chroma: np.ndarray) -> np.ndarray:
+            centered = chroma - chroma.mean()
+            return profiles @ centered / (np.linalg.norm(centered) + 1e-9)
+
+        frames_per_sec = chroma_full.shape[1] / duration
+        rows = []
+        for center in np.arange(0.0, duration, HOP_SEC) + HOP_SEC / 2:
+            low = max(0.0, center - WINDOW_SEC / 2)
+            high = min(duration, center + WINDOW_SEC / 2)
+            first = int(low * frames_per_sec)
+            part = slice(first, max(first + 1, int(high * frames_per_sec)))
+            bass = chroma_bass[:, part].mean(axis=1)
+            bass = bass / (bass.sum() + 1e-9) * 12.0 - 1.0
+            support = 0.75 * bass + 0.25 * np.roll(bass, -7)
+            row = (
+                0.6 * correlation(chroma_full[:, part].mean(axis=1))
+                + 0.4 * correlation(chroma_treble[:, part].mean(axis=1))
+                + 0.30 * np.concatenate([support, support])
+            )
+            inside = [
+                {
+                    **c,
+                    "start_sec": max(low, c["start_sec"]),
+                    "end_sec": min(high, c["end_sec"]),
+                }
+                for c in chords
+                if c["end_sec"] > low and c["start_sec"] < high
+            ]
+            rows.append(row + 0.45 * self._fit_vector(inside))
+
+        tracked = track_keys(np.array(rows), duration)
+        if len(tracked) == 1:
+            return [{"start_sec": 0.0, "end_sec": round(duration, 2), "key": main_key}]
+        fits = [(c["start_sec"], c["end_sec"], self._fit_vector([c])) for c in chords]
+        starts = [0.0] + [
+            refine_boundary(start, fits, before, after)
+            for (_, _, before), (start, _, after) in itertools.pairwise(tracked)
+        ]
+        ends = [*starts[1:], duration]
+        return [
+            {
+                "start_sec": round(start, 2),
+                "end_sec": round(end, 2),
+                "key": f"{self.pitch_classes[key % 12]} {'Major' if key < 12 else 'Minor'}",
+            }
+            for start, end, (_, _, key) in zip(starts, ends, tracked, strict=True)
+        ]
 
     def analyze(
         self, signals: dict[str, AudioSignal], params: dict[str, Any] | None = None
@@ -401,6 +475,25 @@ class KeyDetectionStrategy(IAnalysisStrategy):
         detected_key = f"{best_key} {best_mode}"
         print(f"  - 推定キー: {detected_key} (confidence: {round(confidence, 2)})")
 
+        key_segments = self._key_segments(
+            chroma_bass,
+            chroma_cqt_tr,
+            chroma_full_cqt,
+            len(y_full) / sr,
+            chords_input or [],
+            detected_key,
+        )
+        if len(key_segments) > 1:
+            changes = " -> ".join(
+                f"{k['start_sec']:.0f}秒 {k['key']}" for k in key_segments
+            )
+            print(f"  - 転調を検出: {changes}")
+            # 全体の平均では、どの区間とも違う中間の調になることがあるため、
+            # 転調する曲では最初の調を曲のキーとする
+            detected_key = key_segments[0]["key"]
+            best_key, best_mode = detected_key.split()
+            print(f"  - 曲のキーは最初の調とします: {detected_key}")
+
         return {
             "status": "success",
             "estimated_key": detected_key,
@@ -408,4 +501,5 @@ class KeyDetectionStrategy(IAnalysisStrategy):
             "key_scale": best_mode,
             "confidence": round(float(confidence), 3),
             "key_confidence": round(float(confidence), 3),
+            "key_segments": key_segments,
         }
