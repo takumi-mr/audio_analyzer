@@ -19,10 +19,11 @@ pyright                                               # CI と同じ
 python server.py                                      # http://127.0.0.1:8000
 ```
 
-- CI (`.github/workflows/ci.yml`) は Ruff と Pyright だけです。**単体テストは手元で実行**してください。
+- CI (`.github/workflows/ci.yml`) は Ruff、Pyright、単体テストを実行します。単体テストは Linux の CPU で動くため、GPU と Windows での動作は手元で確かめてください。
+- CI のテストが使うモデルの重みはキャッシュしています。取得する重みを変えたら、`ci.yml` のキャッシュのキー (`model-weights-v1`) の番号を上げてください。
 - テストの一部は実際の学習済みモデルを動かします。初回は重みのダウンロードが必要です。
 - テストを並列に実行するときは、`temp_uploads/` を共有する `test_api` と `test_remix_api` を同じプロセスにまとめてください。
-- CI の環境には依存ライブラリが入っていないため、手元の Pyright だけで出るエラーがあります。`model/skey/hcqt.py` の `reportOptionalSubscript` 1件は既知です。
+- CI の Pyright の環境には依存ライブラリが入っていないため、手元の Pyright だけで出るエラーがあります。`model/skey/hcqt.py` の `reportOptionalSubscript` 1件は既知です。
 
 ## 構成
 

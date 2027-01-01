@@ -41,6 +41,7 @@ from analyzer.strategy.SKeyStrategy import SKeyStrategy
 from benchmark import evaluate_chorus, evaluate_key, evaluate_tempo
 from model.AudioSignal import AudioSignal
 from reader.LibrosaAudioReader import LibrosaAudioReader
+from writer.console import tolerate_unencodable_output
 
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
 FIELDS = ("tempo_bpm", "key", "beats", "downbeats", "chorus")
@@ -627,4 +628,5 @@ def main(cli_args: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    tolerate_unencodable_output()
     main()
