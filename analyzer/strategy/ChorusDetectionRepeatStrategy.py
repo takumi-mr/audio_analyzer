@@ -6,6 +6,7 @@ import numpy as np
 
 from analyzer.beat_grid import shared_beats, shared_downbeats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.key_segments import tonics_at
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
@@ -30,6 +31,7 @@ _LOUDNESS_WEIGHTS = {  # 盛り上がり
     "onset": 0.10,
 }
 _TYPICAL_COVERAGE = 0.3  # 曲の中でサビが占める割合の目安
+_TRANSPOSED_SIMILARITY = 2.5  # 別の調の区間を同じサビとみなす類似度 (標準偏差の単位)
 
 
 class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
@@ -39,6 +41,9 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
     小節頭から始まる区間を候補に、よく似た区間を集めて組を作り、盛り上がりの差、
     歌の有無、回数、位置から最も高い点の組を選ぶ。拍ごとに判定する方式と違い、
     盛り上がっているだけのAメロや間奏を拾いにくい。
+
+    転調する曲 (key_segments が共有されている場合) では、選んだ組と別の調にある
+    区間も高さをそろえて比べ、よく似ていればサビに加える。
 
     小節頭が共有されていないときと、候補を作れない短い曲では
     ChorusDetectionBeatSSMStrategy の結果を使う。
@@ -59,7 +64,8 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
         if beats is not None and downbeats is not None:
             beats = beats[beats < duration]
             bars = self._bar_starts(beats, downbeats)
-            sections = self._detect(signals, target, beats, bars, duration)
+            tonics = tonics_at(params, beats)
+            sections = self._detect(signals, target, beats, bars, duration, tonics)
         method = "repeated_sections"
         if not sections:
             print(
@@ -93,16 +99,15 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
         beats: np.ndarray,
         bars: np.ndarray,
         duration: float,
+        tonics: np.ndarray | None = None,
     ) -> list[dict[str, float]]:
         n = len(beats)
         if n < 3 * _MIN_BEATS:
             return []
-        similarity, loudness, singing = self._features(signals, target, beats, duration)
-
-        # 対角線に沿った累積和。区間どうしの平均類似度をすぐに求められる
-        diagonal = np.zeros((n + 1, n + 1))
-        for i in range(n):
-            diagonal[i + 1, 1:] = diagonal[i, :-1] + similarity[i]
+        similarity, loudness, singing, aligned = self._features(
+            signals, target, beats, duration, tonics
+        )
+        diagonal = self._diagonal_sums(similarity)
         loud_sum = np.concatenate([[0.0], np.cumsum(loudness)])
         sing_sum = np.concatenate([[0.0], np.cumsum(singing)])
 
@@ -143,6 +148,14 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
                     best_score, best_length = score, length
                     best_starts = sorted(int(starts[g]) for g in group)
 
+        if tonics is not None and aligned is not None and best_starts:
+            best_starts = sorted(
+                best_starts
+                + self._transposed_repeats(
+                    aligned, tonics, bars, best_starts, best_length
+                )
+            )
+
         edges = np.append(beats, duration)
         sections: list[dict[str, float]] = []
         for start in best_starts:
@@ -153,6 +166,45 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
             else:
                 sections.append({"start_sec": start_sec, "end_sec": end_sec})
         return sections
+
+    @staticmethod
+    def _diagonal_sums(similarity: np.ndarray) -> np.ndarray:
+        """対角線に沿った累積和。区間どうしの平均類似度をすぐに求められる"""
+        n = len(similarity)
+        sums = np.zeros((n + 1, n + 1))
+        for i in range(n):
+            sums[i + 1, 1:] = sums[i, :-1] + similarity[i]
+        return sums
+
+    def _transposed_repeats(
+        self,
+        aligned: np.ndarray,
+        tonics: np.ndarray,
+        bars: np.ndarray,
+        group: list[int],
+        length: int,
+    ) -> list[int]:
+        """
+        選んだ組と別の調にある区間から、高さをそろえると組によく似たものを返す。
+        同じ調の区間は組を選ぶ段階で比べ終えているので、ここでは加えない。
+        """
+        starts = bars[bars + length <= len(aligned)]
+        ends = starts + length
+        sums = self._diagonal_sums(aligned)
+        match = (sums[np.ix_(ends, ends)] - sums[np.ix_(starts, starts)]) / length
+        apart = np.abs(starts[:, None] - starts[None, :]) >= length
+        match = (match - match[apart].mean()) / (match[apart].std() + 1e-8)
+
+        members = np.flatnonzero(np.isin(starts, group))
+        keys = np.array([np.bincount(tonics[s : s + length]).argmax() for s in starts])
+        usable = apart[:, members].all(axis=1) & ~np.isin(keys, keys[members])
+        score = np.where(usable, match[:, members].mean(axis=1), -np.inf)
+        found: list[int] = []
+        while score.max() >= _TRANSPOSED_SIMILARITY:
+            j = int(score.argmax())
+            found.append(int(starts[j]))
+            score[~apart[j]] = -np.inf
+        return found
 
     @staticmethod
     def _repeats(match: np.ndarray, apart: np.ndarray) -> list[int]:
@@ -174,8 +226,12 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
         target: AudioSignal,
         beats: np.ndarray,
         duration: float,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """拍どうしの類似度、拍ごとの盛り上がり、拍ごとの歌の有無"""
+        tonics: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+        """
+        拍どうしの類似度、拍ごとの盛り上がり、拍ごとの歌の有無、
+        調の高さをそろえた類似度 (tonics がなければ None)
+        """
 
         def load(signal: AudioSignal) -> np.ndarray:
             return librosa.resample(
@@ -237,6 +293,18 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
             timbre.T @ timbre
         )
 
+        aligned = None
+        if tonics is not None:
+            pitches = (np.arange(12)[:, None] + tonics[None, :]) % 12
+            aligned = np.zeros_like(similarity)
+            for y in (backing, vocal):  # 和音と歌のメロディを同じ重みで比べる
+                tones = unit(
+                    per_beat(librosa.feature.chroma_cqt(y=y, sr=_SR, hop_length=_HOP))
+                )
+                tones = np.take_along_axis(tones, pitches, axis=0)
+                tones = unit(tones - tones.mean(axis=1, keepdims=True))
+                aligned += 0.5 * (tones.T @ tones)
+
         centroid = librosa.feature.spectral_centroid(y=mix, sr=_SR, hop_length=_HOP)
         onset = librosa.onset.onset_strength(y=mix, sr=_SR, hop_length=_HOP)
         curves = {
@@ -253,4 +321,4 @@ class ChorusDetectionRepeatStrategy(IAnalysisStrategy):
         )
         vocal_level = level(vocal)
         singing = vocal_level > 0.15 * np.percentile(vocal_level, 95)
-        return similarity, loudness, singing.astype(float)
+        return similarity, loudness, singing.astype(float), aligned

@@ -3,7 +3,11 @@
 調は 0〜23 の番号で表す。0〜11 が C〜B の長調、12〜23 が C〜B の短調。
 """
 
+from typing import Any
+
 import numpy as np
+
+_PITCH_CLASSES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 WINDOW_SEC = 20.0  # 調の点数を求める窓の長さ
 HOP_SEC = 5.0
@@ -105,3 +109,19 @@ def refine_boundary(
         return sum(d * length * (1 if s >= at else -1) for s, length, d in near)
 
     return max(options, key=lambda at: (round(support(at), 6), -abs(at - boundary)))
+
+
+def tonics_at(params: dict[str, Any] | None, times: np.ndarray) -> np.ndarray | None:
+    """
+    共有された key_segments から、各時刻の調の主音 (長調に読み替えた番号) を求める。
+    転調しない曲と、key_segments がないときは None を返す。
+    """
+    segments = (params or {}).get("key_segments") or []
+    if len(segments) < 2:
+        return None
+    tonics = np.zeros(len(times), dtype=int)
+    for segment in segments:
+        name, mode = segment["key"].split()
+        key = _PITCH_CLASSES.index(name) + (0 if mode == "Major" else 12)
+        tonics[times >= segment["start_sec"]] = scale_tonic(key)
+    return tonics

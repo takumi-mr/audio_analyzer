@@ -10,6 +10,7 @@ from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionRepeatStrategy import (
     ChorusDetectionRepeatStrategy,
 )
+from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from effect.GenreTransformer import GenreTransformer
 from effect.presets import PRESETS
@@ -65,6 +66,9 @@ def main(cli_args: list[str] | None = None) -> None:
         beat = tracker.analyze(signals)
         info = {**beat}
         info.update(ChordEstimationStrategy(args.chord_engine).analyze(signals, info))
+        info.update(
+            KeyDetectionStrategy().analyze(signals, info)
+        )  # 転調をサビ検出に使う
         info.update(ChorusDetectionRepeatStrategy().analyze(signals, info))
         result = GenreTransformer().transform(
             {

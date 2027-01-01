@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 
+from analyzer.key_segments import tonics_at
 from analyzer.strategy.ChorusDetectionRepeatStrategy import (
     ChorusDetectionRepeatStrategy,
 )
@@ -19,7 +20,10 @@ def section(chords, bars: int, loud: bool) -> np.ndarray:
     t = np.arange(int(4 * BEAT * SR)) / SR
     parts = []
     for bar in range(bars):
-        tone = np.sum([np.sin(2 * np.pi * f * t) for f in chords[bar % 2]], axis=0)
+        tone = np.sum(
+            [np.sin(2 * np.pi * f * t) for f in chords[bar % 2]],
+            axis=0,
+        )
         y = (0.2 if loud else 0.05) * tone
         if loud:
             y += 0.2 * rng.standard_normal(len(t)) * np.exp(-20 * (t % BEAT))
@@ -49,6 +53,52 @@ class TestChorusRepeat(unittest.TestCase):
             found |= (time >= s["start_sec"]) & (time < s["end_sec"])
         expected = time % 32 >= 16
         self.assertGreater(np.mean(found == expected), 0.85)
+
+    def test_adds_transposed_chorus_only_from_another_key(self):
+        """高さをそろえると組に似ている区間を、別の調にあるときだけ加えるか"""
+        rng = np.random.default_rng(0)
+        beats, length = 320, 32
+        features = rng.standard_normal((12, beats))
+        chorus = features[:, 64:96]
+        for start in (160, 256):  # 64拍目からのサビを2か所で繰り返す
+            features[:, start : start + length] = chorus
+        features /= np.linalg.norm(features, axis=0)
+        aligned = features.T @ features
+        bars = np.arange(0, beats, 4)
+
+        def added(change: int) -> list[int]:
+            tonics = np.where(np.arange(beats) < change, 10, 0)
+            return ChorusDetectionRepeatStrategy()._transposed_repeats(
+                aligned, tonics, bars, [160, 256], length
+            )
+
+        self.assertEqual(added(128), [64])
+        self.assertEqual(added(0), [])
+
+    def test_modulation_does_not_break_detection(self):
+        """転調の区間が共有されても、もとのサビを失わないか"""
+        base = ChorusDetectionRepeatStrategy().analyze(self.signals, self.params)
+        segments = [
+            {"start_sec": 0.0, "end_sec": 32.0, "key": "A Minor"},
+            {"start_sec": 32.0, "end_sec": 96.0, "key": "D Major"},
+        ]
+        result = ChorusDetectionRepeatStrategy().analyze(
+            self.signals, self.params | {"key_segments": segments}
+        )
+        for section_ in base["chorus_sections_repeat"]:
+            self.assertIn(section_, result["chorus_sections_repeat"])
+
+    def test_tonics_follow_key_segments(self):
+        times = np.array([0.0, 31.0, 32.0, 90.0])
+        segments = [
+            {"start_sec": 0.0, "end_sec": 32.0, "key": "A Minor"},
+            {"start_sec": 32.0, "end_sec": 96.0, "key": "D Major"},
+        ]
+        tonics = tonics_at({"key_segments": segments}, times)
+        assert tonics is not None
+        self.assertEqual(tonics.tolist(), [0, 0, 2, 2])
+        self.assertIsNone(tonics_at({"key_segments": segments[:1]}, times))
+        self.assertIsNone(tonics_at(None, times))
 
     def test_falls_back_without_downbeats_or_for_short_songs(self):
         beats_only = {"beat_times": self.params["beat_times"]}

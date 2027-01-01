@@ -155,7 +155,9 @@ def analyze_song(
         )
         context = {**beat, **chord}
         key = run(f"{tag}/key", KeyDetectionStrategy(), context) if with_key else {}
-        chorus = run(f"{tag}/chorus", ChorusDetectionRepeatStrategy(), context)
+        chorus = run(
+            f"{tag}/chorus", ChorusDetectionRepeatStrategy(), {**context, **key}
+        )
         return {
             "key": key.get("estimated_key"),
             "chords": chord.get("chords"),
@@ -458,7 +460,7 @@ def analyze_folder(
         "chord_engine": args.chord_engine,
         # 既定値が変わっても、別の重みで解析した結果を再利用しないように記録する
         "chord_bass_weight": args.chord_bass_weight,
-        "chorus": "repeat",
+        "chorus": "repeat-transposed",  # 方式を変えたら名前も変え、解析し直す
     }
 
     def done(name: str) -> bool:
