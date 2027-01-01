@@ -10,6 +10,7 @@ from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.AudioSimilarityStrategy import AudioSimilarityStrategy
+from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.BTCChordEstimationStrategy import BTCChordEstimationStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
@@ -19,6 +20,7 @@ from analyzer.strategy.ChorusDetectionStrategy import ChorusDetectionStrategy
 from analyzer.strategy.GenreClassificationStrategy import GenreClassificationStrategy
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
+from analyzer.strategy.SKeyStrategy import SKeyStrategy
 from analyzer.strategy.SlidingWindowBeatStrategy import SlidingWindowBeatStrategy
 from reader.LibrosaAudioReader import LibrosaAudioReader
 from writer.JsonResultWriter import JsonResultWriter
@@ -72,6 +74,18 @@ def main(cli_args: list[str] | None = None) -> None:
         help="ジャンル推定エンジン (auto: 学習済みASTを試し不可ならルールベース, ast: AST固定, heuristic: ルールベース固定)",
     )
     parser.add_argument(
+        "--beat-engine",
+        choices=["librosa", "beat_this"],
+        default="librosa",
+        help="拍の検出方式 (beat_this: 学習済みモデル。拍と小節頭を全解析で共有する)",
+    )
+    parser.add_argument(
+        "--key-engine",
+        choices=["rules", "skey"],
+        default="rules",
+        help="キー推定の方式 (skey: 学習済みモデル S-KEY)",
+    )
+    parser.add_argument(
         "-r",
         "--reference",
         help="類似度計算(similarity)時に比較対象とする参照音声ファイルパス",
@@ -122,9 +136,11 @@ def main(cli_args: list[str] | None = None) -> None:
 
     # 解析戦略の解決
     strategy_mapping = {
-        "beat": SimpleBeatStrategy,
+        "beat": (
+            BeatThisStrategy if args.beat_engine == "beat_this" else SimpleBeatStrategy
+        ),
         "sliding-beat": SlidingWindowBeatStrategy,
-        "key": KeyDetectionStrategy,
+        "key": SKeyStrategy if args.key_engine == "skey" else KeyDetectionStrategy,
         "chord": lambda: ChordEstimationStrategy(engine=args.chord_engine),
         "chord-btc": BTCChordEstimationStrategy,
         "chorus": ChorusDetectionStrategy,
@@ -140,6 +156,10 @@ def main(cli_args: list[str] | None = None) -> None:
     # 重複排除（順序保持）
     seen: set = set()
     selected_keys = [k for k in selected_keys if not (k in seen or seen.add(k))]
+
+    if args.beat_engine == "beat_this":
+        # 拍を共有するため必ず最初に実行する
+        selected_keys = ["beat", *(k for k in selected_keys if k != "beat")]
 
     input_paths = {"target": args.input}
 

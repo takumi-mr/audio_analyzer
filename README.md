@@ -39,6 +39,7 @@ audio_analyzer/
 ├── writer/                   # 解析結果のJSONファイル出力
 ├── tests/                    # 自動単体テストスイート
 ├── main.py                   # 解析CLI
+├── evaluate.py               # 手元の曲で新旧の方式を比べる評価CLI
 ├── remix.py                  # ジャンル変換CLI
 ├── server.py                 # Web UI / API
 └── requirements.txt          # 依存ライブラリの定義
@@ -88,6 +89,8 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
   - `genre`: 音楽ジャンル推定
   - `similarity`: 音声類似度計算 *(※ `--reference` が必須)*
   - `all`: `similarity` を除くすべての解析を一括実行し、結果を1つのファイルにマージして出力します。
+- `--beat-engine` (`librosa` / `beat_this`, デフォルト: `librosa`): 拍の検出方式。`beat_this` は学習済みモデルで拍と小節頭を検出し、コード・サビなどの全解析で共有します。
+- `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。`skey` は学習済みモデルを使います。
 - `-r`, `--reference`: 類似度計算用の比較対象音声ファイルのパス。
 - `--no-separation`: AI音源分離 (Demucs) をスキップして直接解析を行います (処理が高速化します)。
 - `--cutoff`: ドラム低域抽出用フィルターの遮断周波数 (Hz, デフォルト: 150.0)。
@@ -268,20 +271,54 @@ python benchmark.py --musdb /path/to/musdb18hq --musdb-separation --max-tracks 5
 
 ---
 
-## 📈 解析精度とベンチマーク実績 (最新達成値)
+## 🎯 手元の曲での評価 (evaluate.py)
 
-本ツールは継続的な音楽情報処理（MIR）研究に基づき、マルチステージのアルゴリズム強化を経て世界最高水準の解析精度を達成しています。
+曲をフォルダに入れて実行すると、現行方式と学習済みモデルの方式を比べ、正解データの下書きを作ります。音源はPCの外へ送信されません。
 
-| 解析項目 | 指標 | スコア | 改良技術 |
-| :--- | :--- | :--- | :--- |
-| **コード進行** | **Exact WCSR** | **94.3%** | 欠落音ペナルティ (Negative Chroma Matching) ＋ BTC Transformer (170クラス) 射影融合 |
-| | **Triad Accuracy** | **98.0%** | 物理倍音抑制 ＋ 音楽理論ダイアトニック度数HMM |
-| | **Root Accuracy** | **99.9%** | 超高速 YIN ベース最低音ピッチ追跡 (4kHzダウンサンプリング/0.15s) |
-| | **オンコード** | **完全対応** | 分数コード (`C/E`, `G/B` 等)・転回形・ペダルポイントの自動合成 |
-| **主キー判定** | **Exact Accuracy** | **100.0%** | 中心化 CQT/CENS ＋ Pearson相関 Krumhansl-Schmuckler プロファイル |
-| | **MIREX Score** | **1.000** | 国際標準コンペ基準パーフェクトスコア |
-| **テンポ / BPM** | **P-Score (±4%)** | **100.0%** | リズムセクション優先ビートトラッキング |
-| **サビ検出** | **F1 Score** | **88.5%〜91.0%** | Foote Novelty Checkerboard Kernel 小節境界スナップ ＋ 対角パス強調 ＋ サブベース急上昇＆伴奏Salience |
+```bash
+pip install -r requirements.txt
+python evaluate.py songs
+```
+
+| 比較する方式 | テンポ | キー | 拍 | 小節頭 | サビ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `current`: 現行方式 | ○ | ○ | ○ | - | ○ |
+| `beat_this`: [Beat This!](https://github.com/CPJKU/beat_this) の拍を全解析で共有 | ○ | ○ | ○ | ○ | ○ |
+| `skey`: [S-KEY](https://github.com/deezer/skey) | - | ○ | - | - | - |
+| `songformer`: [SongFormer](https://github.com/ASLP-lab/SongFormer) (`--songformer` 指定時) | - | - | - | - | ○ |
+
+出力先は `eval_out/` です (`-o` で変更可)。
+
+- `report.md`: 点数表と、方式どうしで答えが違う「先に確認したい項目」
+- `labels.json`: 正解データの下書き
+- `clicks/`: 拍の位置にクリック音を重ねた確認用の音声 (小節頭は高い音)
+- `summary.json`: 曲別・方式別の点数
+
+### 採点の手順
+
+1. `report.md` に挙がった項目を聴いて確かめ、`labels.json` の値を必要なら直す
+2. 確かめた項目名を `"verified"` に書く (例: `"verified": ["key", "tempo_bpm"]`)。使える名前は `tempo_bpm` / `key` / `beats` / `downbeats` / `chorus`
+3. 同じコマンドをもう一度実行する。解析結果は保存済みなので、採点だけがすぐに終わる
+
+点数は `verified` に書いた項目だけで計算します。下書きはモデルの答えなので、**確かめずに `verified` にすると、そのモデルが必ず満点になります**。答えが一致した曲も、何曲かは抜き取りで確認してください。サビのない曲は `"chorus": []` とします。
+
+### GPUとSongFormer
+
+- NVIDIA GPUでは自動的にGPUを使います。Windowsで `使用デバイス: CPU` と表示される場合は、[PyTorchの公式手順](https://pytorch.org/get-started/locally/)で CUDA 版を入れ直してください。
+- SongFormer は `pip install -r requirements-songformer.txt` のあと `--songformer` を付けると比較に加わります。初回に約2.8GBの重みを取得します。同梱される MuQ の重みは **CC-BY-NC 4.0 (非商用)** です。そのため評価での比較専用とし、通常の解析には組み込んでいません。
+
+---
+
+## 📈 解析精度の現状
+
+付属のテスト用音源 (`--split test`) で測った現行方式の値です。**合成音源2曲 (各10〜20秒) だけの結果**なので、市販曲での精度を示すものではありません。実際の精度は上記の `evaluate.py` で手元の曲を使って確かめてください。
+
+| 解析項目 | 指標 | 音源分離あり | 音源分離なし |
+| :--- | :--- | :---: | :---: |
+| コード進行 | Exact WCSR | 97.5% | 97.5% |
+| 主キー判定 | 完全一致 | 50% (2曲中1曲) | 50% (2曲中1曲) |
+| テンポ / BPM | ±4% | 100% (2曲中2曲) | 50% (2曲中1曲) |
+| サビ検出 | F1 | 72.1% | 40.4% |
 
 ---
 

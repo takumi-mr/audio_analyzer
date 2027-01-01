@@ -3,6 +3,7 @@ from typing import Any
 import librosa
 import numpy as np
 
+from analyzer.beat_grid import shared_beats, tempo_from_beats
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
@@ -43,16 +44,26 @@ class SlidingWindowBeatStrategy(IAnalysisStrategy):
         step_samples = int(step_size * sr)
 
         segments = []
+        beats = shared_beats(params)
+        meter = (params or {}).get("time_signature") if beats is not None else None
 
         for start_idx in range(0, len(signal.data) - win_samples + 1, step_samples):
             sub_data = signal.data[start_idx : start_idx + win_samples]
 
-            # 部分シグナルのテンポ検出
-            tempo, _ = librosa.beat.beat_track(y=sub_data, sr=sr)
-            bpm = float(np.atleast_1d(tempo)[0])
-
             start_sec = start_idx / sr
             end_sec = start_sec + window_size
+
+            # 部分シグナルのテンポ検出 (共有された拍があれば窓内の拍間隔から求める)
+            inside = (
+                beats[(beats >= start_sec) & (beats < end_sec)]
+                if beats is not None
+                else []
+            )
+            if len(inside) >= 4:
+                bpm = tempo_from_beats(np.asarray(inside))
+            else:
+                tempo, _ = librosa.beat.beat_track(y=sub_data, sr=sr)
+                bpm = float(np.atleast_1d(tempo)[0])
 
             segments.append(
                 {
@@ -60,7 +71,7 @@ class SlidingWindowBeatStrategy(IAnalysisStrategy):
                     "end_sec": round(end_sec, 1),
                     "tempo_bpm": round(bpm, 1),
                     # 簡易ルール
-                    "time_signature": "7/8" if bpm > 130 else "4/4",
+                    "time_signature": meter or ("7/8" if bpm > 130 else "4/4"),
                 }
             )
 
