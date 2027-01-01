@@ -28,7 +28,7 @@
 | テンポ・拍 | librosa | **[Beat This!](https://github.com/CPJKU/beat_this) (既定)**: 拍と小節頭を検出し、後続の解析と共有 |
 | キー | 低音・高音のクロマと、推定したコード進行との整合性で判定 (既定) | [S-KEY](https://github.com/deezer/skey) |
 | コード進行 | 音響特徴量 + HMM | **[BTC](https://github.com/jayg996/BTC-ISMIR19) とのハイブリッド**。分数コードにも対応 |
-| サビ | 拍に同期した自己類似行列 (CLI の既定)。Web UI は4手法を切り替えて比較でき、最初は音量ベースの結果を表示 | - (SongFormer は `evaluate.py` での比較専用) |
+| サビ | 繰り返される区間のうち、周りより盛り上がる組を選ぶ (既定)。Web UI は5手法を切り替えて比較できる | - (SongFormer は `evaluate.py` での比較専用) |
 | ジャンル | テンポ・音色などの特徴量と典型値の比較 | **[AST](https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593)**。順位付きスコアと時系列 |
 | 類似度 | 音階 (クロマ) と音色 (MFCC) の比較 (既定) | - |
 
@@ -110,10 +110,11 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
   - `chord`: コード進行
   - `chord-btc`: BTC単体でのコード進行
   - `chorus`: サビ検出 (音量と音の明るさによる簡易版)
-  - `chorus-beat-ssm`: サビ検出 (曲の繰り返し構造による版)
+  - `chorus-beat-ssm`: サビ検出 (拍ごとに、繰り返しと盛り上がりで判定する版)
+  - `chorus-repeat`: サビ検出 (繰り返される区間の組を選ぶ版)。`beat_this` の小節頭が必要で、ないときや短い曲では `chorus-beat-ssm` の方法で代替します。サビのない曲でも、最もサビらしい区間を返します
   - `genre`: ジャンル推定
   - `similarity`: 類似度計算 *(`--reference` が必須)*
-  - `all`: `beat` `chord` `key` `chorus-beat-ssm` `genre` をこの順に実行
+  - `all`: `beat` `chord` `key` `chorus-repeat` `genre` をこの順に実行
 - `--beat-engine` (`librosa` / `beat_this`, デフォルト: `beat_this`): 拍の検出方式。`beat_this` は拍と小節頭を検出し、コードやサビなど後続の解析と共有します。途中で倍・半分に切り替わった拍は、曲全体でそろえます。拍を使う解析では、`-s` に `beat` がなくても最初に実行します。初回は重みをダウンロードし、モデルを使えないときは自動で `librosa` に切り替えます。
 - `--key-engine` (`rules` / `skey`, デフォルト: `rules`): キー推定の方式。
 - `--chord-engine` (`hybrid` / `btc` / `heuristic`, デフォルト: `hybrid`): コード推定の方式。`heuristic` は学習済みモデルを使いません。
@@ -167,7 +168,7 @@ python main.py -i song_a.mp3 -r song_b.mp3 -s similarity
     "estimated_key": "A Minor",
     "key_confidence": 0.662,
     "key_engine": "skey",
-    "chorus_sections_beat_ssm": [
+    "chorus_sections_repeat": [
         { "start_sec": 1.58, "end_sec": 10.36 }
     ],
     "detected_genre": "Electronic",
@@ -179,7 +180,7 @@ python main.py -i song_a.mp3 -r song_b.mp3 -s similarity
 ```
 
 - `beat_engine` は実際に使った拍の検出方式です。`librosa` のときは `beat_times` と `downbeat_times` を出力せず、`time_signature` は常に `4/4` です。
-- サビ区間のキーは手法ごとに分かれます (`chorus` は `chorus_sections_rms`、`chorus-beat-ssm` は `chorus_sections_beat_ssm`)。
+- サビ区間のキーは手法ごとに分かれます (`chorus` は `chorus_sections_rms`、`chorus-beat-ssm` は `chorus_sections_beat_ssm`、`chorus-repeat` は `chorus_sections_repeat`)。
 
 ---
 
@@ -395,10 +396,22 @@ python evaluate.py songs
 | :--- | :---: | :---: |
 | 拍の一致 (F値、±70ms、11曲) | 68.7% | **89.6%** |
 | コードのルートと長短 (12曲) | 78.9% | **84.0%** |
-| サビ検出 (F値、6曲) | **54.7%** | 50.7% |
 
-- 条件は下のコード進行と同じです。拍とサビの正解は Isophonics の注釈で、サビは `refrain` の区間です。拍は、位置合わせの誤差を除くため、20秒ごとに±0.15秒の範囲で最も合う位置にそろえて採点しました。
-- サビ検出だけは `beat_this` の拍でやや下がります。合成音源でも、バラード1曲でサビを外すようになりました (拍は正しく検出しています)。
+- 条件は下のコード進行と同じです。拍の正解は Isophonics の注釈です。位置合わせの誤差を除くため、20秒ごとに±0.15秒の範囲で最も合う位置にそろえて採点しました。
+
+### 市販曲でのサビ検出
+
+20曲 (邦楽中心の14曲とビートルズの6曲) で、サビの区間との重なりを曲ごとに求めて平均しました。
+
+| 手法 | 適合率 | 再現率 | F値 |
+| :--- | :---: | :---: | :---: |
+| **`chorus-repeat` (既定)** | 79.9% | 76.8% | **77.0%** |
+| `chorus-beat-ssm` (以前の既定) | 49.0% | 81.0% | 59.3% |
+| `chorus-repeat`、音源分離なし | 66.3% | 66.1% | 65.0% |
+| (参考) 曲全体をサビとした場合 | 31.1% | 100% | 46.6% |
+
+- 条件: 音源分離あり (3行目を除く)、拍は `beat_this`。正解は、14曲が聴いて付けた区間 (数秒の誤差あり)、6曲が Isophonics の `refrain` です。
+- 内部の重みも同じ20曲で選びました。重みを少しずつ変えた60通りの平均は71%だったため、**ほかの曲では70%前後**と見込んでいます。
 
 ### 市販曲でのコード進行
 

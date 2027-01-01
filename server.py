@@ -32,6 +32,9 @@ from analyzer.strategy.ChordEstimationStrategy import (
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
+from analyzer.strategy.ChorusDetectionRepeatStrategy import (
+    ChorusDetectionRepeatStrategy,
+)
 from analyzer.strategy.ChorusDetectionSSMStrategy import ChorusDetectionSSMStrategy
 from analyzer.strategy.ChorusDetectionStrategy import ChorusDetectionStrategy
 from analyzer.strategy.ChorusDetectionVocalStrategy import ChorusDetectionVocalStrategy
@@ -179,7 +182,7 @@ def remix_track(track_id: str, request: RemixRequest) -> dict[str, Any]:
                     sample_rate,
                     request.genre,
                     chords=analysis.get("chords"),
-                    chorus_sections=analysis.get("chorus_sections_beat_ssm"),
+                    chorus_sections=analysis.get("chorus_sections_repeat"),
                     tempo_bpm=analysis.get("tempo_bpm"),
                     intensity=request.intensity,
                     beat_times=analysis.get("beat_times"),
@@ -269,7 +272,7 @@ def analyze_audio(
         input_paths = {"target": temp_path}
 
         # 全ての解析戦略を一括実行 (process_multi で読込・分離が1回のみ)
-        # サビ検出は3手法を並走させ、比較できるようにする
+        # サビ検出は5手法を並走させ、比較できるようにする
         strategies: list[IAnalysisStrategy] = [
             BeatThisStrategy(fallback=SimpleBeatStrategy())
             if beat_engine == "beat_this"
@@ -282,6 +285,7 @@ def analyze_audio(
             ChorusDetectionVocalStrategy(),  # 手法B: ボーカル分離 + 適応閾値
             ChorusDetectionSSMStrategy(),  # 手法C: 自己類似行列(SSM)構造解析
             ChorusDetectionBeatSSMStrategy(),  # 手法D: ビート同期SSM + 対角パス強調
+            ChorusDetectionRepeatStrategy(),  # 手法E: 繰り返される区間の組 (既定)
             GenreClassificationStrategy(),
         ]
 

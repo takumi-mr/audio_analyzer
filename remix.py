@@ -7,8 +7,8 @@ from analyzer.filter.FastStemFilter import FastStemFilter
 from analyzer.filter.StemExportFilter import STEM_KEYS
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
-from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
-    ChorusDetectionBeatSSMStrategy,
+from analyzer.strategy.ChorusDetectionRepeatStrategy import (
+    ChorusDetectionRepeatStrategy,
 )
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from effect.GenreTransformer import GenreTransformer
@@ -65,7 +65,7 @@ def main(cli_args: list[str] | None = None) -> None:
         beat = tracker.analyze(signals)
         info = {**beat}
         info.update(ChordEstimationStrategy(args.chord_engine).analyze(signals, info))
-        info.update(ChorusDetectionBeatSSMStrategy().analyze(signals, info))
+        info.update(ChorusDetectionRepeatStrategy().analyze(signals, info))
         result = GenreTransformer().transform(
             {
                 name: signals[f"target_{key}"].as_stereo()
@@ -75,7 +75,7 @@ def main(cli_args: list[str] | None = None) -> None:
             signals["target"].sample_rate,
             args.genre,
             chords=info.get("chords"),
-            chorus_sections=info.get("chorus_sections_beat_ssm"),
+            chorus_sections=info.get("chorus_sections_repeat"),
             tempo_bpm=beat.get("tempo_bpm"),
             intensity=args.intensity,
             beat_times=beat.get("beat_times"),
