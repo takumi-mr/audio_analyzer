@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""手元の曲フォルダで、現行方式と学習済みモデルの方式を比べる評価コマンド。
+"""手元の曲フォルダで、librosa による方式と学習済みモデルの方式を比べる評価コマンド。
 
 1回目の実行: 全曲を解析し、正解データの下書き (labels.json) と要確認リストを作る
 2回目以降  : labels.json で確認済みにした項目だけを正解として採点する
@@ -95,7 +95,7 @@ def score(field: str, truth: Any, predicted: Any) -> dict[str, float]:
 
 
 def _librosa_beats(signals: dict[str, AudioSignal]) -> list[float]:
-    """現行方式の拍の時刻。SimpleBeatStrategy と同じ設定で求める"""
+    """librosa で求めた拍の時刻。SimpleBeatStrategy と同じ設定で求める"""
     import librosa
 
     parts = [signals[k] for k in ("target_drums", "target_bass") if k in signals]
@@ -162,13 +162,13 @@ def analyze_song(
             "chorus": chorus.get("chorus_sections_beat_ssm"),
         }
 
-    beat = run("current/beat", SimpleBeatStrategy(), {})
-    current = {"tempo_bpm": beat.get("tempo_bpm"), **pipeline("current", beat)}
+    beat = run("librosa/beat", SimpleBeatStrategy(), {})
+    baseline = {"tempo_bpm": beat.get("tempo_bpm"), **pipeline("librosa", beat)}
     try:
-        current["beats"] = _librosa_beats(signals)
+        baseline["beats"] = _librosa_beats(signals)
     except Exception as e:
-        errors["current/beats"] = str(e)
-    variants: dict[str, dict[str, Any]] = {"current": current}
+        errors["librosa/beats"] = str(e)
+    variants: dict[str, dict[str, Any]] = {"librosa": baseline}
 
     neural = run("beat_this/beat", BeatThisStrategy(), {})
     if neural:
@@ -207,11 +207,11 @@ def segments_to_chorus(segments: list[dict[str, Any]]) -> list[dict[str, float]]
 
 # 下書きに採る優先順位。正しさの保証ではなく、確認の出発点として選ぶ
 DRAFT_ORDER = {
-    "tempo_bpm": ("beat_this", "current"),
-    "key": ("skey", "current"),
-    "beats": ("beat_this", "current"),
+    "tempo_bpm": ("beat_this", "librosa"),
+    "key": ("skey", "beat_this", "librosa"),
+    "beats": ("beat_this", "librosa"),
     "downbeats": ("beat_this",),
-    "chorus": ("songformer", "current"),
+    "chorus": ("songformer", "beat_this", "librosa"),
 }
 NOTES = {
     "tempo_bpm": "テンポが方式によって違います",

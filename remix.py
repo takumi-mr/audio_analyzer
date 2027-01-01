@@ -41,8 +41,8 @@ def main(cli_args: list[str] | None = None) -> None:
     parser.add_argument(
         "--beat-engine",
         choices=["librosa", "beat_this"],
-        default="librosa",
-        help="拍の検出方式 (beat_this: 学習済みモデル。小節頭も使う)",
+        default="beat_this",
+        help="拍の検出方式 (beat_this: 学習済みモデル。小節頭も使い、使えなければ librosa で代替する)",
     )
     args = parser.parse_args(cli_args)
     if not 0.0 <= args.intensity <= 1.0:
@@ -58,7 +58,7 @@ def main(cli_args: list[str] | None = None) -> None:
             signals = SourceSeparatorFilter().apply(signals)
 
         tracker = (
-            BeatThisStrategy()
+            BeatThisStrategy(fallback=SimpleBeatStrategy())
             if args.beat_engine == "beat_this"
             else SimpleBeatStrategy()
         )

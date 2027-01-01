@@ -64,4 +64,5 @@ class SimpleBeatStrategy(IAnalysisStrategy):
             "tempo_bpm": round(bpm_val, 1),
             "time_signature": "4/4",
             "confidence": confidence,
+            "beat_engine": "librosa",
         }

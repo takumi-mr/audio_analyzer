@@ -224,7 +224,7 @@ def analyze_audio(
     file: UploadFile = File(...),
     chord_engine: str | None = "hybrid",
     separation: Literal["demucs", "fast"] = "demucs",
-    beat_engine: Literal["librosa", "beat_this"] = "librosa",
+    beat_engine: Literal["librosa", "beat_this"] = "beat_this",
     key_engine: Literal["rules", "skey"] = "rules",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
 ):
@@ -271,7 +271,9 @@ def analyze_audio(
         # 全ての解析戦略を一括実行 (process_multi で読込・分離が1回のみ)
         # サビ検出は3手法を並走させ、比較できるようにする
         strategies: list[IAnalysisStrategy] = [
-            BeatThisStrategy() if beat_engine == "beat_this" else SimpleBeatStrategy(),
+            BeatThisStrategy(fallback=SimpleBeatStrategy())
+            if beat_engine == "beat_this"
+            else SimpleBeatStrategy(),
             ChordEstimationStrategy(
                 engine=chord_engine or "hybrid", bass_weight=chord_bass_weight
             ),

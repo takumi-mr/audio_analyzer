@@ -28,12 +28,30 @@ class BeatThisStrategy(IAnalysisStrategy):
     beat_times / downbeat_times は後続の戦略にも共有されるため、他の戦略より先に実行する。
     """
 
-    def __init__(self, checkpoint: str = "final0"):
+    def __init__(
+        self, checkpoint: str = "final0", fallback: IAnalysisStrategy | None = None
+    ):
+        """fallback: モデルを使えないときや、拍が見つからないときに代わりに使う戦略"""
         self.checkpoint = checkpoint
+        self.fallback = fallback
 
     def analyze(
         self, signals: dict[str, AudioSignal], params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        if self.fallback is None:
+            return self._detect(signals)
+        try:
+            result = self._detect(signals)
+            if result["status"] == "success":
+                return result
+            reason = result["message"]
+        except Exception as e:
+            reason = f"{type(e).__name__}: {e}"
+        name = type(self.fallback).__name__
+        print(f"[Warning: BeatThis] {reason} ({name} で代替します)")
+        return self.fallback.analyze(signals, params)
+
+    def _detect(self, signals: dict[str, AudioSignal]) -> dict[str, Any]:
         # 学習時と同じく、分離前のミックスを入力する
         signal = signals.get("target") or next(iter(signals.values()), None)
         if signal is None or len(signal.data) == 0:

@@ -1,7 +1,7 @@
 import contextlib
 import io
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -16,6 +16,7 @@ from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionBeatSSMStrategy import (
     ChorusDetectionBeatSSMStrategy,
 )
+from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from analyzer.strategy.SKeyStrategy import SKeyStrategy
 from analyzer.strategy.SlidingWindowBeatStrategy import SlidingWindowBeatStrategy
 from effect.GenreTransformer import GenreTransformer
@@ -123,6 +124,25 @@ class TestSharedBeats(unittest.TestCase):
         self.assertEqual(result["tempo_bpm"], 120.0)
         self.assertEqual(result["time_signature"], "4/4")
         self.assertEqual(result["downbeat_times"], self.beats[::4])
+
+    def test_falls_back_when_model_is_unavailable_or_finds_nothing(self):
+        def no_beats(_signal, _sr):
+            return np.array([]), np.array([])
+
+        target = "analyzer.strategy.BeatThisStrategy._load_tracker"
+        signals = {"target": self.signal}
+        for load in (Mock(side_effect=OSError("offline")), Mock(return_value=no_beats)):
+            with patch(target, load):
+                result = BeatThisStrategy(fallback=SimpleBeatStrategy()).analyze(
+                    signals
+                )
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(result["beat_engine"], "librosa")
+            self.assertNotIn("beat_times", result)
+
+        # 比較評価では代替せず、失敗として扱う
+        with patch(target, side_effect=OSError("offline")), self.assertRaises(OSError):
+            BeatThisStrategy().analyze(signals)
 
     def test_strategies_do_not_track_beats_again(self):
         strategies = [
