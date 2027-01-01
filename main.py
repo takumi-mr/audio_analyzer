@@ -29,6 +29,7 @@ from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from analyzer.strategy.SKeyStrategy import SKeyStrategy
 from analyzer.strategy.SlidingWindowBeatStrategy import SlidingWindowBeatStrategy
 from reader.LibrosaAudioReader import LibrosaAudioReader
+from writer.console import tolerate_unencodable_output
 from writer.JsonResultWriter import JsonResultWriter
 
 
@@ -222,4 +223,5 @@ def main(cli_args: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    tolerate_unencodable_output()
     main()

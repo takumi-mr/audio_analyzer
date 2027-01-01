@@ -15,6 +15,7 @@ from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from effect.GenreTransformer import GenreTransformer
 from effect.presets import PRESETS
 from reader.LibrosaAudioReader import LibrosaAudioReader
+from writer.console import tolerate_unencodable_output
 
 
 def main(cli_args: list[str] | None = None) -> None:
@@ -93,4 +94,5 @@ def main(cli_args: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    tolerate_unencodable_output()
     main()

@@ -35,6 +35,7 @@ from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from model.AudioSignal import AudioSignal
 from reader.LibrosaAudioReader import LibrosaAudioReader
+from writer.console import tolerate_unencodable_output
 from writer.IResultWriter import IResultWriter
 
 # ==============================================================================
@@ -503,8 +504,6 @@ def run_benchmark(
     )
 
     strategy_instances: list[IAnalysisStrategy] = []
-    if "key" in strategies_to_eval:
-        strategy_instances.append(KeyDetectionStrategy())
     if beat_engine == "beat_this" and {"beat", "chord", "chorus"} & set(
         strategies_to_eval
     ):
@@ -516,6 +515,9 @@ def run_benchmark(
         strategy_instances.append(
             ChordEstimationStrategy(engine=chord_engine, bass_weight=chord_bass_weight)
         )
+    if "key" in strategies_to_eval:
+        # main.py と同じく、推定したコード進行をキーの判定に、転調をサビの検出に使う
+        strategy_instances.append(KeyDetectionStrategy())
     if "chorus" in strategies_to_eval:
         strategy_instances.append(ChorusDetectionRepeatStrategy())
 
@@ -1001,4 +1003,5 @@ def main():
 
 
 if __name__ == "__main__":
+    tolerate_unencodable_output()
     main()

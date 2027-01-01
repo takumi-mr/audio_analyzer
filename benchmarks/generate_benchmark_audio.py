@@ -418,6 +418,7 @@ def generate_track_city_funk(out_dir: str, mix_out_path: str):
 
 
 def main():
+    np.random.seed(0)  # 生成し直しても同じ音源になるようにする
     base_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(base_dir)
     musdb_test_dir = os.path.join(base_dir, "musdb18", "test")
