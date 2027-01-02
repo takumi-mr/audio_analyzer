@@ -111,6 +111,7 @@ export function SpatialMap() {
   return (
     <canvas
       id="spatial-map"
+      className="mx-auto aspect-square w-full max-w-[320px] cursor-grab touch-none group-data-bypassed:opacity-35"
       ref={ref}
       aria-label="音源の配置図。右のスライダーでも操作できます"
       onPointerDown={grab}

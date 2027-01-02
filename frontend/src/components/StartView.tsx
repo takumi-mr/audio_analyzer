@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ANALYSIS_OPTIONS } from '../analysisOptions.ts'
 import type { Choice } from '../analysisOptions.ts'
 import { ChoiceButton } from './controls.tsx'
+import { ButtonRow, Note } from './layout.tsx'
 
 interface Props {
   choices: Choice[]
@@ -21,7 +22,9 @@ export function StartView({ choices, onChoose, lastFile, onFile, onBack }: Props
     <>
       <div
         id="upload-zone"
-        className={dragging ? 'dragging' : undefined}
+        className={`cursor-pointer rounded-2xl border-2 border-dashed bg-panel px-8 py-16 text-center shadow-[0_8px_32px_rgb(0_0_0/0.37)] backdrop-blur-md transition-all duration-300 ease-in-out hover:-translate-y-0.5 hover:shadow-[0_0_25px_rgb(0_229_255/0.15),inset_0_0_15px_rgb(0_229_255/0.05)] ${
+          dragging ? 'border-neon-purple' : 'border-neon-blue/25 hover:border-neon-blue'
+        }`}
         onClick={() => input.current?.click()}
         onDragOver={(e) => {
           e.preventDefault()
@@ -36,9 +39,9 @@ export function StartView({ choices, onChoose, lastFile, onFile, onBack }: Props
         }}
       >
         <svg
+          className="mb-6 inline size-16 stroke-neon-blue align-baseline drop-shadow-[0_0_8px_rgb(0_229_255/0.4)]"
           viewBox="0 0 24 24"
           fill="none"
-          stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -47,8 +50,8 @@ export function StartView({ choices, onChoose, lastFile, onFile, onBack }: Props
           <polyline points="17 8 12 3 7 8" />
           <line x1="12" y1="3" x2="12" y2="15" />
         </svg>
-        <p>音声ファイルをドラッグ＆ドロップするか、クリックして選択</p>
-        <span>対応形式: WAV, MP3, FLAC, OGG, M4A</span>
+        <p className="mb-2 text-[1.1rem]">音声ファイルをドラッグ＆ドロップするか、クリックして選択</p>
+        <span className="text-[0.85rem] text-muted">対応形式: WAV, MP3, FLAC, OGG, M4A</span>
         <input
           ref={input}
           type="file"
@@ -63,12 +66,17 @@ export function StartView({ choices, onChoose, lastFile, onFile, onBack }: Props
         />
       </div>
 
-      <div id="analysis-options">
+      <div id="analysis-options" className="mx-auto w-full max-w-[820px]">
         {ANALYSIS_OPTIONS.map((group, i) => (
-          <div key={group.label} className="option-row" role="group" aria-label={group.label}>
-            <div className="option-label">{group.label}</div>
+          <div
+            key={group.label}
+            className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-[0.4rem] border-b border-line py-[0.8rem] narrow:grid-cols-1"
+            role="group"
+            aria-label={group.label}
+          >
+            <div className="pt-[0.3rem] text-[0.9rem]">{group.label}</div>
             <div>
-              <div className="btn-row">
+              <ButtonRow>
                 {group.choices.map((choice) => (
                   <ChoiceButton
                     key={choice.label}
@@ -79,20 +87,20 @@ export function StartView({ choices, onChoose, lastFile, onFile, onBack }: Props
                     {choice.label}
                   </ChoiceButton>
                 ))}
-              </div>
-              <div className="panel-note">{choices[i].note}</div>
+              </ButtonRow>
+              <Note className="mt-[0.4rem]">{choices[i].note}</Note>
             </div>
           </div>
         ))}
       </div>
 
       {lastFile && (
-        <div id="retry-actions" className="btn-row">
+        <ButtonRow id="retry-actions" className="justify-center">
           <ChoiceButton onClick={() => onFile(lastFile)}>
             「{lastFile.name}」をこの方式で解析し直す
           </ChoiceButton>
           {onBack && <ChoiceButton onClick={onBack}>結果に戻る</ChoiceButton>}
-        </div>
+        </ButtonRow>
       )}
     </>
   )

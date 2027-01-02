@@ -5,6 +5,7 @@ import type { Variant } from '../audio/SpatialPlayer.ts'
 import type { AnalysisResult, GenrePreset } from '../types.ts'
 import { ChoiceButton, Slider, StatusLine } from './controls.tsx'
 import type { Status } from './controls.tsx'
+import { ButtonRow, Heading, Panel, PanelHead } from './layout.tsx'
 
 interface Props {
   result: AnalysisResult
@@ -61,9 +62,9 @@ export function RemixPanel({ result, activeId, onChange }: Props) {
   }
 
   return (
-    <section className="studio-panel">
-      <div className="panel-head">
-        <h2>ジャンル変換</h2>
+    <Panel className="p-6">
+      <PanelHead>
+        <Heading>ジャンル変換</Heading>
         <Slider
           id="remix-intensity"
           label="変換の強さ"
@@ -75,8 +76,8 @@ export function RemixPanel({ result, activeId, onChange }: Props) {
           disabled={busy}
           onChange={setIntensity}
         />
-      </div>
-      <div id="remix-buttons" className="btn-row">
+      </PanelHead>
+      <ButtonRow id="remix-buttons">
         {presets.length > 0 && (
           <ChoiceButton
             active={activeId === 'original'}
@@ -97,8 +98,8 @@ export function RemixPanel({ result, activeId, onChange }: Props) {
             {preset.label}
           </ChoiceButton>
         ))}
-      </div>
+      </ButtonRow>
       <StatusLine id="remix-status" status={status} />
-    </section>
+    </Panel>
   )
 }

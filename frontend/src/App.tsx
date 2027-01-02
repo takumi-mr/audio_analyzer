@@ -42,13 +42,17 @@ export function App() {
   }
 
   return (
-    <>
-      <header>
-        <h1>Audio Analyzer Studio</h1>
-        <div className="subtitle">Premium MIR Suite</div>
+    <div className="flex min-h-screen flex-col">
+      <header className="flex items-center justify-between border-b border-line px-8 py-6 backdrop-blur-[10px]">
+        <h1 className="bg-linear-45/srgb from-neon-blue to-neon-purple bg-clip-text text-[1.8rem] font-extrabold tracking-[1px] text-transparent">
+          Audio Analyzer Studio
+        </h1>
+        <div className="rounded-[20px] border border-neon-blue px-[0.6rem] py-[0.2rem] text-[0.85rem] text-muted shadow-[0_0_10px_rgb(0_229_255/0.15)]">
+          Premium MIR Suite
+        </div>
       </header>
 
-      <main>
+      <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-8 p-8 narrow:p-4">
         {view === 'start' && (
           <StartView
             choices={choices}
@@ -72,7 +76,9 @@ export function App() {
         )}
       </main>
 
-      <footer>&copy; 2026 Audio Analyzer Studio. Powered by Demucs &amp; Librosa.</footer>
-    </>
+      <footer className="border-t border-line p-8 text-center text-[0.8rem] text-muted">
+        &copy; 2026 Audio Analyzer Studio. Powered by Demucs &amp; Librosa.
+      </footer>
+    </div>
   )
 }

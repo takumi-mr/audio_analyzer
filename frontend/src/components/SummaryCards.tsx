@@ -1,26 +1,33 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { player } from '../audio/player.ts'
 import { formatPercent, formatTime } from '../timeline.ts'
 import type { AnalysisResult } from '../types.ts'
 import { ChoiceButton } from './controls.tsx'
+import { ButtonRow, Card, CardLabel, CardNote } from './layout.tsx'
 
-interface CardProps {
-  color?: 'purple' | 'pink' | 'green'
+interface SummaryCardProps {
+  color: ComponentProps<typeof Card>['color']
   label: string
   value: ReactNode
   note: string
   id?: string
-  active?: boolean
+  glowing?: boolean
   children?: ReactNode
 }
 
-const Card = ({ color, label, value, note, id, active, children }: CardProps) => (
-  <div id={id} className={['card', color, active && 'active'].filter(Boolean).join(' ')}>
-    <div className="card-label">{label}</div>
-    <div className="card-value">{value}</div>
-    <div className="card-subvalue">{note}</div>
+const SummaryCard = ({ label, value, note, children, ...card }: SummaryCardProps) => (
+  <Card className="p-6" {...card}>
+    <CardLabel className="mb-2">{label}</CardLabel>
+    <div
+      className={`text-[2.2rem] leading-[1.2] font-extrabold ${
+        card.glowing ? 'animate-flame text-neon-pink text-shadow-[0_0_10px_rgb(255_0_127/0.8)]' : ''
+      }`}
+    >
+      {value}
+    </div>
+    <CardNote>{note}</CardNote>
     {children}
-  </div>
+  </Card>
 )
 
 interface Props {
@@ -36,40 +43,42 @@ export function SummaryCards({ result, currentKey, keyIndex, inChorus }: Props) 
   const segments = result.key_segments ?? []
   const changes = segments.length > 1
   return (
-    <div className="dashboard-grid">
-      <Card
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-6">
+      <SummaryCard
+        color="blue"
         label="Estimated BPM"
         value={Math.round(result.tempo_bpm ?? 0)}
         note="Time Signature: 4/4"
       />
-      <Card
+      <SummaryCard
         color="purple"
         label={changes ? 'Current Key' : 'Estimated Key'}
         value={currentKey}
         note={changes ? '' : `Confidence: ${(result.key_confidence ?? 0).toFixed(2)}`}
       >
-        <div id="key-segments" className="btn-row">
+        <ButtonRow id="key-segments">
           {changes &&
             segments.map((segment, i) => (
               <ChoiceButton
                 key={segment.start_sec}
+                size="xs"
                 active={i === keyIndex}
                 onClick={() => player.seek(segment.start_sec)}
               >
                 {`${formatTime(segment.start_sec)} ${segment.key}`}
               </ChoiceButton>
             ))}
-        </div>
-      </Card>
-      <Card
+        </ButtonRow>
+      </SummaryCard>
+      <SummaryCard
         id="chorus-panel"
         color="pink"
         label="Chorus Status"
-        active={inChorus}
+        glowing={inChorus}
         value={inChorus ? 'CHORUS 🔥' : 'VERSE 🎵'}
         note={inChorus ? 'Inside active chorus section' : 'Not in chorus section'}
       />
-      <Card
+      <SummaryCard
         color="green"
         label="Music Genre"
         value={result.detected_genre || 'Unknown'}

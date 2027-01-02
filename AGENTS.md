@@ -49,7 +49,7 @@ npm run lint && npm test && npm run build             # CI と同じ。build は
 | `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数と、倍・半分に切り替わった拍の修正 (`regularize_beats`) |
 | `effect/` | ジャンル変換。`presets.py` が宣言、`GenreTransformer.py` が実行 |
 | `model/` | `AudioSignal` と、学習済みモデル (btc / skey / songformer) |
-| `frontend/` | Web UI (React + TypeScript + Vite)。`src/audio/` が再生と立体音響、`src/components/` が画面、`src/types.ts` が API の型。`server.py` は `frontend/dist/` を配信する |
+| `frontend/` | Web UI (React + TypeScript + Vite + Tailwind CSS)。`src/audio/` が再生と立体音響、`src/components/` が画面、`src/types.ts` が API の型。`server.py` は `frontend/dist/` を配信する |
 | `evaluate.py` / `benchmark.py` | 手元の曲での方式比較 / 正解データつきの採点 |
 
 ## 守ること
@@ -88,6 +88,9 @@ npm run lint && npm test && npm run build             # CI と同じ。build は
 - test 分割はパラメータ調整に使いません。
 
 ### Web UI
+- 見た目は Tailwind のクラスで書きます。色は `frontend/src/styles.css` の `@theme` にある名前 (`neon-blue`、`muted` など) を使い、幅の狭い画面向けの指定には `narrow:` を付けてください。
+- 枠・見出し・カードは `components/layout.tsx`、ボタン・スライダーは `components/controls.tsx` の部品を使い、同じクラスの並びを書き写さないでください。
+- 同じ性質のクラスを2つ付けると、どちらが効くかは書いた順では決まりません。状態で変わる色などは、どちらか一方だけが付くようにしてください。
 - 再生位置は毎秒20回変わります。コンポーネントでは `usePlayer((s) => ...)` で必要な値だけを取り出してください。毎回新しい配列やオブジェクトを返すと、描画が止まらなくなります。
 - プレイヤーの設定 (`SpatialSettings`) は書き換えず、`player.updateSettings` などで変えてください。
 - 解析結果のキーを変えたら `frontend/src/types.ts` も変えてください。Python 側との食い違いは自動では検出されません。

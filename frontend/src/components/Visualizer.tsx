@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { player } from '../audio/player.ts'
+import { Panel } from './layout.tsx'
 
 /** 再生中の音の周波数を棒グラフで描く */
 export function Visualizer() {
@@ -48,8 +49,8 @@ export function Visualizer() {
   }, [])
 
   return (
-    <div className="visualizer-container">
-      <canvas id="visualizer-canvas" ref={ref} />
-    </div>
+    <Panel className="relative h-[180px] overflow-hidden p-4">
+      <canvas id="visualizer-canvas" className="size-full" ref={ref} />
+    </Panel>
   )
 }
