@@ -109,10 +109,23 @@ class TestRemixApi(unittest.TestCase):
         response = self.client.get("/api/tracks/%2e%2e/original/drums.flac")
         self.assertEqual(response.status_code, 404)
 
-    def test_presets_and_static_assets(self):
+    def test_presets(self):
         presets = self.client.get("/api/genres").json()
         self.assertIn("lofi", [p["id"] for p in presets])
-        self.assertEqual(self.client.get("/static/spatial-engine.js").status_code, 200)
+
+    def test_index_page(self):
+        """ビルド前は手順を案内し、ビルド後はその画面を返すこと"""
+        with patch.object(server, "FRONTEND_DIR", self.temp_dir.name):
+            response = self.client.get("/")
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("npm run build", response.text)
+
+            index = os.path.join(self.temp_dir.name, "index.html")
+            with open(index, "w", encoding="utf-8") as f:
+                f.write("<p>画面</p>")
+            response = self.client.get("/")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("画面", response.text)
 
     def test_remix_cli(self):
         source = os.path.join(self.temp_dir.name, "in.wav")
