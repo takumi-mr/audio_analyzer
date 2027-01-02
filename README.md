@@ -197,7 +197,7 @@ python main.py -i song_a.mp3 -r song_b.mp3 -s similarity
 
 ## 🌐 Web-UI (ブラウザ版ダッシュボード)
 
-ブラウザで曲を再生しながら、コード・サビ・BPMなどの解析結果を同期表示します。ジャンル変換と立体音響もここから使えます。
+曲を選ぶ前に、ステム分離・コード・拍・キーの方式を画面で選べます。解析後は、曲を再生しながらコード・サビ・キーなどの解析結果を同期表示します。転調する曲では、再生位置に合わせて今のキーが切り替わります。ジャンル変換と立体音響もここから使えます。
 
 ### 1. Web サーバーの起動
 
@@ -227,7 +227,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。拍とキーの方式、音源分離のモデルは、今のところ Web UI の画面からは選べません。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 
@@ -496,7 +496,7 @@ python evaluate.py songs
 
 - 解析の精度には大きな差がないため、既定は `htdemucs` のままです。`htdemucs_6s` は、ギターやピアノだけを聴く・消す・配置する用途に向いています。
 - サビの差は少数の曲によるものです。`htdemucs_ft` は1曲で 72%→18% に下がりました。サビ検出の重みは `htdemucs` の結果で選んだため、既定のモデルに有利な比較です。
-- `htdemucs_6s` でも、解析にはギターとピアノを足し戻した伴奏を使います。ピアノの分離は質が低いと[配布元が説明しています](https://github.com/adefossez/demucs)。
+- `htdemucs_6s` でも、解析にはギターとピアノを足し戻した伴奏を使います。ピアノの分離は質が低いと[配布元が説明しています](https://github.com/adefossez/demucs)。実際に聴いた3曲のうち、ピアノ中心の1曲 (Let It Be) ではピアノがギター側に混ざっていました。
 - 分離した音そのものの質 (SDR) は測っていません。
 
 ---
@@ -510,7 +510,6 @@ python evaluate.py songs
 
 ### 2. SOTA 音源分離モデルの統合 (Phase 4: TODO)
 - [ ] **BS-Roformer (Band-Split RoPE Transformer)**: ボーカルおよびドラムの境界アーティファクトを極限まで低減。
-- [ ] **Web UI での音源分離モデルの選択**: CLI と API は `--separation-model` / `separation_model` で対応済み。
 
 ---
 

@@ -61,7 +61,7 @@ python server.py                                      # http://127.0.0.1:8000
 
 ### 方式の追加
 - 新しい方式は選択肢として足し、既定は変えません。既定を変えるのは `evaluate.py` などで効果を測ってからにします。
-- CLI と API は組み立てが別なので、`main.py` と `server.py` の両方に足すか検討してください。拍の方式は `remix.py` にもあります。
+- CLI と API は組み立てが別なので、`main.py` と `server.py` の両方に足すか検討してください。Web UI の選択肢は `templates/index.html` の `ANALYSIS_OPTIONS` です。拍の方式は `remix.py` にもあります。
 - 新しいジャンル変換は、`effect/presets.py` の `PRESETS` に1件追加するだけです。
 
 ### 外部モデルとライセンス

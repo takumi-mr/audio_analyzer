@@ -114,6 +114,23 @@
             color: var(--text-muted);
         }
 
+        /* 解析方式の選択 */
+        #analysis-options {
+            width: 100%;
+            max-width: 820px;
+            margin: 0 auto;
+        }
+        .option-row {
+            display: grid;
+            grid-template-columns: 6rem minmax(0, 1fr);
+            gap: 0.4rem 1rem;
+            padding: 0.8rem 0;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .option-label { font-size: 0.9rem; padding-top: 0.3rem; }
+        .option-row .panel-note { margin-top: 0.4rem; }
+        #key-segments .method-btn { padding: 0.2rem 0.6rem; }
+
         /* ローディングインジケータ */
         #loading-container {
             display: none;
@@ -614,6 +631,7 @@
             .spatial-body { grid-template-columns: minmax(0, 1fr); }
             .genre-row { grid-template-columns: 6.5rem 1fr 2.6rem; }
             .stem-row { grid-template-columns: 1fr auto; }
+            .option-row { grid-template-columns: minmax(0, 1fr); }
             .stem-row > .slider-label { grid-column: 1 / -1; }
         }
     </style>
@@ -638,32 +656,14 @@
             <input type="file" id="file-input" style="display: none" accept=".wav,.mp3,.flac,.ogg,.m4a">
         </div>
 
-        <!-- コード認識エンジン選択オプション -->
-        <div id="engine-options-bar" style="display: flex; justify-content: center; gap: 0.8rem; align-items: center; margin-top: -0.5rem;">
-            <span style="font-size: 0.85rem; color: var(--text-muted);">コード認識エンジン:</span>
-            <button type="button" class="method-btn active" id="btn-engine-hybrid" onclick="setChordEngine('hybrid')">
-                ⚡ SOTA ハイブリッド (BTC Transformer + YIN) [推奨]
-            </button>
-            <button type="button" class="method-btn" id="btn-engine-heuristic" onclick="setChordEngine('heuristic')">
-                🚀 超高速物理ルールベース (CPU軽量)
-            </button>
-        </div>
-
-        <div id="separation-options-bar" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 0.8rem; align-items: center; margin-top: -1rem;">
-            <span style="font-size: 0.85rem; color: var(--text-muted);">ステム分離:</span>
-            <button type="button" class="method-btn active" id="btn-separation-demucs" onclick="setSeparation('demucs')">
-                高品質 (Demucs) [推奨]
-            </button>
-            <button type="button" class="method-btn" id="btn-separation-fast" onclick="setSeparation('fast')">
-                高速・簡易 (歌は分離しない)
-            </button>
-        </div>
+        <!-- 解析方式の選択 (ボタンは ANALYSIS_OPTIONS から生成) -->
+        <div id="analysis-options"></div>
 
         <!-- 解析中ローディング -->
         <div id="loading-container">
             <div class="spinner"></div>
             <div class="loading-title">AI音源分離 & 楽曲解析を実行中</div>
-            <div class="loading-msg">これには数十秒かかる場合があります。しばらくお待ちください...</div>
+            <div class="loading-msg">曲の長さと選んだ方式により、数十秒から数分かかります。しばらくお待ちください...</div>
         </div>
 
         <!-- 解析結果ダッシュボード -->
@@ -676,9 +676,10 @@
                     <div class="card-subvalue">Time Signature: 4/4</div>
                 </div>
                 <div class="card purple">
-                    <div class="card-label">Estimated Key</div>
+                    <div id="key-label" class="card-label">Estimated Key</div>
                     <div id="val-key" class="card-value">--</div>
                     <div id="val-key-confidence" class="card-subvalue">Confidence: --</div>
+                    <div id="key-segments" class="btn-row"></div>
                 </div>
                 <div id="chorus-panel" class="card pink">
                     <div class="card-label">Chorus Status</div>
@@ -721,6 +722,7 @@
                 <div class="card-label" style="position: absolute; top: 1.5rem;">Current Chord</div>
                 <div id="current-chord">--</div>
                 <div id="chord-time-span" class="card-subvalue">0.0s - 0.0s</div>
+                <div id="chord-key" class="card-subvalue"></div>
                 <div id="chord-progress-bar">
                     <div id="chord-progress-fill"></div>
                 </div>
@@ -850,12 +852,65 @@
 
         // グローバルデータ
         let analysisResult = null;
-        let selectedSeparation = 'demucs';
 
-        function setSeparation(mode) {
-            selectedSeparation = mode;
-            document.getElementById('btn-separation-demucs').classList.toggle('active', mode === 'demucs');
-            document.getElementById('btn-separation-fast').classList.toggle('active', mode === 'fast');
+        // 解析方式の選択肢。query は /api/analyze に渡す値で、各項目の先頭が既定
+        const ANALYSIS_OPTIONS = [
+            { label: 'ステム分離', choices: [
+                { label: '標準 (4ステム)', query: { separation: 'demucs', separation_model: 'htdemucs' },
+                  note: 'ボーカル・ドラム・ベース・伴奏に分けます。' },
+                { label: 'ギター・ピアノも分離 (6ステム)', query: { separation: 'demucs', separation_model: 'htdemucs_6s' },
+                  note: '時間は標準とほぼ同じです。ピアノがギター側に混ざる曲があります。' },
+                { label: '高精度版 (4ステム)', query: { separation: 'demucs', separation_model: 'htdemucs_ft' },
+                  note: '分離に標準の約4倍の時間がかかります。解析の精度は標準とほぼ同じです。' },
+                { label: '高速・簡易 (3ステム)', query: { separation: 'fast' },
+                  note: 'AIを使わずに分けます。ボーカルは伴奏に含まれます。' },
+            ] },
+            { label: 'コード', choices: [
+                { label: 'ハイブリッド', query: { chord_engine: 'hybrid' },
+                  note: '学習済みモデルと、ベース音などのルールを組み合わせます。' },
+                { label: 'BTC のみ', query: { chord_engine: 'btc' },
+                  note: 'コードを学習済みモデルだけで決めます。' },
+                { label: 'ルールのみ', query: { chord_engine: 'heuristic' },
+                  note: '学習済みモデルを使わない軽い方式です。' },
+            ] },
+            { label: '拍', choices: [
+                { label: 'Beat This!', query: { beat_engine: 'beat_this' },
+                  note: '学習済みモデルで、拍と小節の頭を求めます。' },
+                { label: 'librosa', query: { beat_engine: 'librosa' },
+                  note: '軽い方式です。小節の頭は求めません。' },
+            ] },
+            { label: 'キー', choices: [
+                { label: 'ルールベース', query: { key_engine: 'rules' },
+                  note: 'コード進行も使い、曲の途中の転調も求めます。' },
+                { label: 'S-KEY', query: { key_engine: 'skey' },
+                  note: '学習済みモデルで、曲全体のキーを1つ求めます。転調は求めません。' },
+            ] },
+        ];
+        const selectedOptions = ANALYSIS_OPTIONS.map((group) => group.choices[0]);
+
+        function renderAnalysisOptions() {
+            $('analysis-options').replaceChildren(...ANALYSIS_OPTIONS.map((group, i) => {
+                const row = element('div', 'option-row');
+                row.setAttribute('role', 'group');
+                row.setAttribute('aria-label', group.label);
+                const note = element('div', 'panel-note');
+                const buttons = {};
+                const select = (choice) => {
+                    selectedOptions[i] = choice;
+                    note.textContent = choice.note;
+                    highlight(buttons, choice.label);
+                };
+                for (const choice of group.choices) {
+                    buttons[choice.label] = button(choice.label, () => select(choice), choice.note);
+                }
+                select(selectedOptions[i]);
+                const body = element('div');
+                const choices = element('div', 'btn-row');
+                choices.append(...Object.values(buttons));
+                body.append(choices, note);
+                row.append(element('div', 'option-label', group.label), body);
+                return row;
+            }));
         }
 
         // ドラッグ＆ドロップイベント設定
@@ -882,20 +937,10 @@
             }
         });
 
-        let selectedChordEngine = 'hybrid';
-
-        function setChordEngine(engine) {
-            selectedChordEngine = engine;
-            document.getElementById('btn-engine-hybrid').classList.toggle('active', engine === 'hybrid');
-            document.getElementById('btn-engine-heuristic').classList.toggle('active', engine === 'heuristic');
-        }
-
         // ファイルアップロード ＆ 解析要求
         function handleFile(file) {
             uploadZone.style.display = 'none';
-            const optBar = document.getElementById('engine-options-bar');
-            if (optBar) optBar.style.display = 'none';
-            document.getElementById('separation-options-bar').style.display = 'none';
+            $('analysis-options').style.display = 'none';
             loadingContainer.style.display = 'block';
             dashboard.style.display = 'none';
             audioPlayer.reset();
@@ -903,7 +948,8 @@
             const formData = new FormData();
             formData.append('file', file);
 
-            fetch(`/api/analyze?chord_engine=${selectedChordEngine}&separation=${selectedSeparation}`, {
+            const query = new URLSearchParams(Object.assign({}, ...selectedOptions.map((o) => o.query)));
+            fetch(`/api/analyze?${query}`, {
                 method: 'POST',
                 body: formData
             })
@@ -921,8 +967,7 @@
             .catch(err => {
                 alert(err.message);
                 uploadZone.style.display = 'block';
-                optBar.style.display = 'flex';
-                document.getElementById('separation-options-bar').style.display = 'flex';
+                $('analysis-options').style.display = '';
                 loadingContainer.style.display = 'none';
             });
         }
@@ -931,14 +976,7 @@
         function initDashboard(data) {
             // パネル値の設定
             valBpm.innerText = Math.round(data.tempo_bpm || 0);
-            valKey.innerText = data.estimated_key || 'Unknown';
-            const keySegments = data.key_segments || [];
-            valKeyConf.innerText = keySegments.length > 1
-                ? '転調: ' + keySegments.map((k) => {
-                    const sec = Math.floor(k.start_sec);
-                    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} ${k.key}`;
-                }).join(' → ')
-                : `Confidence: ${(data.key_confidence || 0).toFixed(2)}`;
+            renderKeySegments(data);
             valGenre.innerText = data.detected_genre || 'Unknown';
 
             // タイムライン構築
@@ -952,6 +990,28 @@
             initStudio();
             syncTrackDisplay();
             resizeCanvas();
+        }
+
+        // 転調する曲では調の区間を並べ、クリックでその位置へ移動できるようにする
+        function renderKeySegments(data) {
+            const segments = data.key_segments || [];
+            const changes = segments.length > 1;
+            $('key-label').textContent = changes ? 'Current Key' : 'Estimated Key';
+            valKeyConf.textContent = changes ? '' : `Confidence: ${(data.key_confidence || 0).toFixed(2)}`;
+            $('key-segments').replaceChildren(...(changes ? segments : []).map((segment) =>
+                button(`${formatTime(segment.start_sec)} ${segment.key}`, () => {
+                    audioPlayer.currentTime = segment.start_sec;
+                })));
+        }
+
+        function updateCurrentKey(time) {
+            const segments = analysisResult.key_segments || [];
+            // 区間の切れ目と曲の終わりでも表示が消えないよう、始まりの時刻だけで選ぶ
+            const index = Math.max(0, segments.findLastIndex((s) => time >= s.start_sec));
+            const key = segments[index]?.key || analysisResult.estimated_key || 'Unknown';
+            valKey.textContent = key;
+            $('chord-key').textContent = `Key: ${key}`;
+            [...$('key-segments').children].forEach((node, i) => node.classList.toggle('active', i === index));
         }
 
         // 再生位置は原曲の時間で扱い、時刻表示だけ実際の再生時間に換算する
@@ -1030,6 +1090,7 @@
         // 再生位置と同期したリアルタイム情報更新
         function updateRealtimeDisplay(time) {
             if (!analysisResult) return;
+            updateCurrentKey(time);
 
             const sections = analysisResult.genre_timeline || [];
             [...$('genre-timeline').children].forEach((node, i) => {
@@ -1134,6 +1195,8 @@
             if (title) node.title = title;
             return node;
         }
+
+        renderAnalysisOptions();
 
         function renderGenreAnalysis(data) {
             const learned = data.genre_engine === 'ast';
