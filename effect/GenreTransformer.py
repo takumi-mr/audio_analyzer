@@ -1,15 +1,19 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import librosa
 import numpy as np
+import torch
 from scipy.signal import savgol_filter
 
+from analyzer.parallel import run_parallel
 from effect.dsp import (
     FxContext,
     db,
+    fill_blocks,
     limiter_gain,
     modulated_delay,
     rms,
@@ -21,6 +25,9 @@ from effect.synth import drum_sample, parse_chord, tone
 
 # 伴奏のステム。guitar と piano は6ステムの分離にだけあり、other と同じ加工をかける
 ACCOMPANIMENT_STEMS = ("guitar", "piano", "other")
+
+# transform の on_progress に渡す工程の名前 (実行順)
+STAGES = ("stretch", "effects", "generate", "master")
 
 VELOCITY = {"X": 1.0, "x": 0.7, "o": 0.38}
 
@@ -96,7 +103,10 @@ class GenreTransformer:
         intensity: float = 1.0,
         beat_times: list[float] | None = None,
         downbeat_times: list[float] | None = None,
+        on_progress: Callable[[str, float], None] | None = None,
     ) -> TransformResult:
+        """on_progress には、STAGES の工程名と、その工程の進み具合 (0〜1) を渡す"""
+        report = on_progress or (lambda stage, done: None)
         preset = PRESETS.get(genre)
         if preset is None:
             raise ValueError(f"Unknown genre preset: {genre}")
@@ -119,7 +129,7 @@ class GenreTransformer:
         beats, rate = self._plan_tempo(beats, preset, intensity)
         if abs(rate - 1.0) > 0.005:
             print(f"[Effect: Genre] テンポを {rate:.3f} 倍に変更中...")
-            stems = self._stretch(stems, rate)
+            stems = self._stretch(stems, rate, partial(report, "stretch"))
         else:
             rate = 1.0
         beats = beats / rate
@@ -129,17 +139,16 @@ class GenreTransformer:
         level = self._section_level(sum(stems.values()), sample_rate, beat_sec)  # type: ignore[arg-type]
 
         # 2. 原曲ステムへのエフェクト
+        report("effects", 0.0)
         print(f"[Effect: Genre] '{preset.label}' のエフェクトを適用中...")
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            processed = pool.map(
-                lambda item: self._process_stem(
-                    item[0], item[1], preset, ctx, intensity, "vocals" in stems
-                ),
-                stems.items(),
-            )
-            out = dict(zip(stems, processed, strict=True))
+        processed = run_parallel(
+            partial(self._process_stem, k, s, preset, ctx, intensity, "vocals" in stems)
+            for k, s in stems.items()
+        )
+        out = dict(zip(stems, processed, strict=True))
 
         # 3. 生成パート
+        report("generate", 0.0)
         score = _Score(
             sr=sample_rate,
             n=n,
@@ -156,6 +165,7 @@ class GenreTransformer:
         self._add_generated(out, score, ctx, level, source_rms, intensity)
 
         # 4. 全体処理
+        report("master", 0.0)
         if preset.wow_ms and intensity:
             depth = preset.wow_ms * intensity
             out = {
@@ -165,8 +175,12 @@ class GenreTransformer:
         mix = sum(out.values())
         gain = source_rms / max(rms(mix), 1e-9)  # type: ignore[arg-type]
         envelope = gain * limiter_gain(mix * gain, sample_rate)  # type: ignore[operator]
+        scaled = run_parallel(
+            partial(lambda s: (s * envelope).astype(np.float32), s)
+            for s in out.values()
+        )
         return TransformResult(
-            stems={k: (s * envelope).astype(np.float32) for k, s in out.items()},
+            stems=dict(zip(out, scaled, strict=True)),
             sample_rate=sample_rate,
             tempo_bpm=round(60.0 / beat_sec, 1),
             time_ratio=1.0 / rate,
@@ -269,17 +283,27 @@ class GenreTransformer:
         return beats, float(rate**intensity)
 
     @staticmethod
-    def _stretch(stems: dict[str, np.ndarray], rate: float) -> dict[str, np.ndarray]:
-        def run(item: tuple[str, np.ndarray]) -> np.ndarray:
-            name, x = item
+    def _stretch(
+        stems: dict[str, np.ndarray], rate: float, report: Callable[[float], None]
+    ) -> dict[str, np.ndarray]:
+        report(0.0)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+
+        def run(name: str) -> np.ndarray:
+            x = stems[name]
             # M/Sで伸縮してセンター定位を保つ。打楽器は短い窓でアタックの滲みを抑える
             n_fft = 1024 if name == "drums" else 4096
             ms = np.stack([(x[0] + x[1]) / 2, (x[0] - x[1]) / 2])
-            m, s = time_stretch(ms, rate, n_fft)
-            return np.stack([m + s, m - s]).astype(np.float32)
+            m, s = time_stretch(ms, rate, n_fft, device)
+            return np.stack([m + s, m - s])
 
+        # GPU のメモリを使いすぎないよう、同時に動かすのは2本までにする
         with ThreadPoolExecutor(max_workers=2) as pool:
-            return dict(zip(stems, pool.map(run, stems.items()), strict=True))
+            out = {}
+            for name, stretched in zip(stems, pool.map(run, stems), strict=True):
+                out[name] = stretched
+                report(len(out) / len(stems))
+            return out
 
     # ------------------------------------------------------------ ステム処理
 
@@ -316,7 +340,9 @@ class GenreTransformer:
         level = smooth / max(float(np.percentile(smooth, 90)), 1e-9)
         curve = np.clip((level - 0.08) / 0.5, 0, 1)
         centers = (np.arange(len(blocks)) + 0.5) * hop
-        return np.interp(np.arange(mix.shape[1]), centers, curve).astype(np.float32)
+        return fill_blocks(
+            (mix.shape[1],), lambda a, b: np.interp(np.arange(a, b), centers, curve)
+        )
 
     @staticmethod
     def _tuning(stems: dict[str, np.ndarray], sr: int) -> float:
@@ -483,10 +509,14 @@ class GenreTransformer:
     @staticmethod
     def _pump(score: _Score, depth: float) -> np.ndarray:
         """拍頭で沈み、拍の後半で戻るサイドチェイン風ゲイン"""
-        t = np.arange(score.n) / score.sr
-        phase = np.interp(t, score.beats, np.arange(len(score.beats))) % 1.0
-        recover = np.clip(phase / 0.6, 0, 1)
-        dip = 1 - depth * (0.5 + 0.5 * np.cos(np.pi * recover))
-        # 拍頭直前で急に沈むとクリックになるため、最後の3%で滑らかに落とす
-        fall = np.clip((phase - 0.97) / 0.03, 0, 1)
-        return (dip - fall * depth).astype(np.float32)
+        counts = np.arange(len(score.beats))
+
+        def gain(a: int, b: int) -> np.ndarray:
+            phase = np.interp(np.arange(a, b) / score.sr, score.beats, counts) % 1.0
+            recover = np.clip(phase / 0.6, 0, 1)
+            dip = 1 - depth * (0.5 + 0.5 * np.cos(np.pi * recover))
+            # 拍頭直前で急に沈むとクリックになるため、最後の3%で滑らかに落とす
+            fall = np.clip((phase - 0.97) / 0.03, 0, 1)
+            return dip - fall * depth
+
+        return fill_blocks((score.n,), gain)

@@ -48,8 +48,29 @@ class TestRemixApi(unittest.TestCase):
         self.assertIn("key_confidence", analysis)
 
         url = f"/api/tracks/{analysis['track_id']}/remix"
-        response = self.client.post(url, json={"genre": "dance"})
+        seen = []
+        original = server.GenreTransformer.transform
+
+        def watched(transformer, *args, on_progress, **kwargs):
+            def report(stage, done):
+                on_progress(stage, done)
+                seen.append(self.client.get("/api/progress/remix-1").json())
+
+            return original(transformer, *args, on_progress=report, **kwargs)
+
+        with patch.object(server.GenreTransformer, "transform", watched):
+            response = self.client.post(
+                url, json={"genre": "dance", "job_id": "remix-1"}
+            )
         self.assertEqual(response.status_code, 200)
+        # 変換中だけ進み具合を返し、後戻りしない
+        labels = list(dict.fromkeys(p["label"] for p in seen))
+        self.assertEqual(
+            labels, ["テンポを変更中", "音色を変更中", "伴奏を追加中", "音量を調整中"]
+        )
+        fractions = [p["fraction"] for p in seen]
+        self.assertEqual(fractions, sorted(fractions))
+        self.assertEqual(self.client.get("/api/progress/remix-1").status_code, 404)
         result = response.json()
         stem = self.client.get(result["stems"]["drums"])
         self.assertEqual(stem.status_code, 200)

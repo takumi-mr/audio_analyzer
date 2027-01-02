@@ -5,6 +5,7 @@ import shutil
 import threading
 import uuid
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any, Literal
 
 import soundfile as sf
@@ -27,6 +28,7 @@ from analyzer.filter.SourceSeparatorFilter import (
 )
 from analyzer.filter.StemExportFilter import StemExportFilter, write_stems
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.parallel import run_parallel
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import (
     DEFAULT_BASS_WEIGHT,
@@ -120,6 +122,9 @@ def read_index():
 _NAME = re.compile(r"[A-Za-z0-9-]+")
 _render_lock = threading.Lock()
 
+# 進み具合を問い合わせるための番号。呼び出し側で決めて渡す
+JOB_ID_PATTERN = r"^[A-Za-z0-9-]{1,64}$"
+
 
 def _track_dir(track_id: str) -> str:
     # URL由来の値をパスに使うため、区切り文字を含む名前は受け付けない
@@ -143,9 +148,47 @@ def _stem_urls(track_id: str, variant: str, names: list[str]) -> dict[str, str]:
     return {n: f"/api/tracks/{track_id}/{variant}/{n}.flac" for n in names}
 
 
+class JobProgress:
+    """解析や変換の進み具合。工程ごとの重みは、RTX 3070 で5分の曲を処理したときのおよその秒数"""
+
+    def __init__(self) -> None:
+        self.label = "準備中"
+        self.fraction = 0.0
+        self._stages: list[tuple[object, str, float]] = []
+        self._current = -1
+
+    def plan(self, stages: list[tuple[object, str, float]]) -> None:
+        self._stages = stages
+
+    def start(self, step: object) -> None:
+        for i, (stage, label, _) in enumerate(self._stages):
+            if stage == step:
+                self._current, self.label = i, label
+                self.advance(0.0)
+
+    def advance(self, done: float) -> None:
+        """今の工程がどこまで進んだか (0〜1) を、全体の割合に直す"""
+        weights = [weight for _, _, weight in self._stages]
+        finished = sum(weights[: self._current]) + weights[self._current] * done
+        self.fraction = finished / sum(weights)
+
+
+_progress: dict[str, JobProgress] = {}
+
+
+@app.get("/api/progress/{job_id}")
+def get_progress(job_id: str) -> dict[str, Any]:
+    """解析や変換の要求に付けた job_id の進み具合を返す。終わったものは 404 になる"""
+    progress = _progress.get(job_id)
+    if progress is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"label": progress.label, "fraction": round(progress.fraction, 3)}
+
+
 class RemixRequest(BaseModel):
     genre: str
     intensity: float = Field(default=1.0, ge=0.0, le=1.0)
+    job_id: str | None = Field(default=None, pattern=JOB_ID_PATTERN)
 
 
 @app.get("/api/genres")
@@ -170,57 +213,86 @@ def remix_track(track_id: str, request: RemixRequest) -> dict[str, Any]:
     if not os.path.isdir(source_dir):
         raise HTTPException(status_code=404, detail="Track not found")
 
+    progress = JobProgress()
+    progress.label = "前の変換が終わるのを待っています"
+    if request.job_id:
+        _progress[request.job_id] = progress
+    try:
+        # 変換はメモリとCPUを多く使うため同時に1件だけ実行する
+        with _render_lock:
+            return _render_remix(track_id, request, progress)
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Remix error: {e}") from e
+    finally:
+        if request.job_id:
+            _progress.pop(request.job_id, None)
+
+
+def _render_remix(
+    track_id: str, request: RemixRequest, progress: JobProgress
+) -> dict[str, Any]:
     variant = f"{request.genre}-{round(request.intensity * 100)}"
     out_dir = _variant_dir(track_id, variant)
     meta_path = os.path.join(out_dir, "remix.json")
+    if os.path.exists(meta_path):
+        with open(meta_path, encoding="utf-8") as f:
+            return json.load(f)
 
-    # 変換はメモリとCPUを多く使うため同時に1件だけ実行する
-    with _render_lock:
-        if not os.path.exists(meta_path):
-            with open(
-                os.path.join(_track_dir(track_id), "analysis.json"), encoding="utf-8"
-            ) as f:
-                analysis = json.load(f)
-            stems, sample_rate = {}, 44100
-            for name in analysis["stems"]:
-                data, sample_rate = sf.read(
-                    os.path.join(source_dir, f"{name}.flac"), dtype="float32"
-                )
-                stems[name] = data.T
-            try:
-                result = GenreTransformer().transform(
-                    stems,
-                    sample_rate,
-                    request.genre,
-                    chords=analysis.get("chords"),
-                    chorus_sections=analysis.get("chorus_sections_repeat"),
-                    tempo_bpm=analysis.get("tempo_bpm"),
-                    intensity=request.intensity,
-                    beat_times=analysis.get("beat_times"),
-                    downbeat_times=analysis.get("downbeat_times"),
-                )
-            except Exception as e:
-                import traceback
+    progress.plan(
+        [
+            ("read", "ステムを読み込み中", 2),
+            ("stretch", "テンポを変更中", 6),
+            ("effects", "音色を変更中", 4),
+            ("generate", "伴奏を追加中", 5),
+            ("master", "音量を調整中", 3),
+            ("write", "ステムを保存中", 4),
+        ]
+    )
+    progress.start("read")
+    with open(
+        os.path.join(_track_dir(track_id), "analysis.json"), encoding="utf-8"
+    ) as f:
+        analysis = json.load(f)
+    source_dir = _variant_dir(track_id, "original")
+    names = list(analysis["stems"])
+    loaded = run_parallel(
+        partial(sf.read, os.path.join(source_dir, f"{name}.flac"), dtype="float32")
+        for name in names
+    )
 
-                traceback.print_exc()
-                raise HTTPException(status_code=500, detail=f"Remix error: {e}") from e
-            write_stems(result.stems, sample_rate, out_dir)
-            # 完了の印を兼ねるため、ステムを書き終えてから保存する
-            with open(meta_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "variant": variant,
-                        "genre": request.genre,
-                        "label": PRESETS[request.genre].label,
-                        "tempo_bpm": result.tempo_bpm,
-                        "time_ratio": result.time_ratio,
-                        "stems": _stem_urls(track_id, variant, list(result.stems)),
-                    },
-                    f,
-                    ensure_ascii=False,
-                )
-    with open(meta_path, encoding="utf-8") as f:
-        return json.load(f)
+    def report(stage: str, done: float) -> None:
+        progress.start(stage)
+        progress.advance(done)
+
+    result = GenreTransformer().transform(
+        {name: data.T for name, (data, _) in zip(names, loaded, strict=True)},
+        loaded[0][1],
+        request.genre,
+        chords=analysis.get("chords"),
+        chorus_sections=analysis.get("chorus_sections_repeat"),
+        tempo_bpm=analysis.get("tempo_bpm"),
+        intensity=request.intensity,
+        beat_times=analysis.get("beat_times"),
+        downbeat_times=analysis.get("downbeat_times"),
+        on_progress=report,
+    )
+    progress.start("write")
+    write_stems(result.stems, result.sample_rate, out_dir)
+    remix = {
+        "variant": variant,
+        "genre": request.genre,
+        "label": PRESETS[request.genre].label,
+        "tempo_bpm": result.tempo_bpm,
+        "time_ratio": result.time_ratio,
+        "stems": _stem_urls(track_id, variant, list(result.stems)),
+    }
+    # 完了の印を兼ねるため、ステムを書き終えてから保存する
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(remix, f, ensure_ascii=False)
+    return remix
 
 
 @app.get("/api/tracks/{track_id}/{variant}/{stem}.flac")
@@ -231,43 +303,6 @@ def get_stem(track_id: str, variant: str, stem: str):
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Stem not found")
     return FileResponse(path, media_type="audio/flac")
-
-
-class AnalysisProgress:
-    """解析の進み具合。工程ごとの重みは、RTX 3070 で5分の曲を解析したときのおよその秒数"""
-
-    def __init__(self) -> None:
-        self.label = "準備中"
-        self.fraction = 0.0
-        self._stages: list[tuple[object, str, float]] = []
-        self._current = -1
-
-    def plan(self, stages: list[tuple[object, str, float]]) -> None:
-        self._stages = stages
-
-    def start(self, step: object) -> None:
-        for i, (stage, label, _) in enumerate(self._stages):
-            if stage is step:
-                self._current, self.label = i, label
-                self.advance(0.0)
-
-    def advance(self, done: float) -> None:
-        """今の工程がどこまで進んだか (0〜1) を、全体の割合に直す"""
-        weights = [weight for _, _, weight in self._stages]
-        finished = sum(weights[: self._current]) + weights[self._current] * done
-        self.fraction = finished / sum(weights)
-
-
-_progress: dict[str, AnalysisProgress] = {}
-
-
-@app.get("/api/progress/{job_id}")
-def get_progress(job_id: str) -> dict[str, Any]:
-    """/api/analyze に渡した job_id の進み具合を返す。終わった解析は 404 になる"""
-    progress = _progress.get(job_id)
-    if progress is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return {"label": progress.label, "fraction": round(progress.fraction, 3)}
 
 
 @app.post("/api/analyze")
@@ -281,7 +316,7 @@ def analyze_audio(
     beat_engine: Literal["librosa", "beat_this"] = "beat_this",
     key_engine: Literal["rules", "skey"] = "rules",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
-    job_id: str | None = Query(None, pattern=r"^[A-Za-z0-9-]{1,64}$"),
+    job_id: str | None = Query(None, pattern=JOB_ID_PATTERN),
 ):
     filename = file.filename or "uploaded_file"
     # 1. サポートフォーマットの検証
@@ -303,7 +338,7 @@ def analyze_audio(
         ) from e
 
     # 3. AudioAnalyzerでフル解析を一括実行 (読込・Demucs分離は1回のみ)
-    progress = AnalysisProgress()
+    progress = JobProgress()
     if job_id:
         _progress[job_id] = progress
     try:

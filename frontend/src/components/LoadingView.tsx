@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { formatTime } from '../timeline.ts'
 import type { Progress } from '../types.ts'
+import { ProgressBar } from './controls.tsx'
 import { Panel } from './layout.tsx'
 
 /** 解析中の画面。経過時間は表示した時点から数える */
@@ -23,20 +24,7 @@ export function LoadingView({ progress }: { progress: Progress }) {
       >
         {progress.label}
       </div>
-      <div
-        id="analysis-progress"
-        className="mx-auto my-[1.2rem] h-2 max-w-[480px] overflow-hidden rounded-sm bg-white/8"
-        role="progressbar"
-        aria-label="解析の進み具合"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-      >
-        <div
-          className="h-full bg-linear-to-r/srgb from-neon-blue to-neon-purple transition-[width] duration-500 ease-linear"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
+      <ProgressBar label="解析の進み具合" fraction={progress.fraction} />
       <div id="loading-msg" className="text-[0.9rem] text-muted tabular-nums">
         {`${percent}%　経過 ${formatTime((now - startedAt) / 1000)}`}
       </div>

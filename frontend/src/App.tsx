@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ANALYSIS_OPTIONS, describeChoices } from './analysisOptions.ts'
-import { analyze, watchProgress } from './api.ts'
+import { analyze } from './api.ts'
 import { player } from './audio/player.ts'
 import { Dashboard } from './components/Dashboard.tsx'
 import { LoadingView } from './components/LoadingView.tsx'
@@ -24,18 +24,14 @@ export function App() {
     setProgress({ label: 'アップロード中', fraction: 0 })
     setView('loading')
 
-    const jobId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const stopProgress = watchProgress(jobId, setProgress)
     try {
       const query = Object.assign({}, ...choices.map((choice) => choice.query))
-      const result = await analyze(file, jobId, query)
-      stopProgress()
+      const result = await analyze(file, query, setProgress)
       setProgress({ label: 'ステムを読み込み中', fraction: 1 })
       await player.load({ key: 'original', stems: result.stems, timeRatio: 1 })
       setAnalysis({ result, methods: describeChoices(choices) })
       setView('dashboard')
     } catch (error) {
-      stopProgress()
       alert((error as Error).message)
       setView('start')
     }

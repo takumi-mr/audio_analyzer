@@ -68,6 +68,26 @@ export const Slider = ({ label, display, className = '', onChange, ...input }: S
   </label>
 )
 
+/** 処理の進み具合。label は読み上げ用の名前 */
+export function ProgressBar({ label, fraction }: { label: string; fraction: number }) {
+  const percent = Math.round(fraction * 100)
+  return (
+    <div
+      className="mx-auto my-[1.2rem] h-2 max-w-[480px] overflow-hidden rounded-sm bg-white/8"
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+    >
+      <div
+        className="h-full bg-linear-to-r/srgb from-neon-blue to-neon-purple transition-[width] duration-500 ease-linear"
+        style={{ width: `${percent}%` }}
+      />
+    </div>
+  )
+}
+
 export interface Status {
   message: string
   error?: boolean

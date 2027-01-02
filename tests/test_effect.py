@@ -3,7 +3,15 @@ import unittest
 import numpy as np
 
 from analyzer.filter.FastStemFilter import FastStemFilter
-from effect.dsp import FxContext, eq, limiter_gain, lp, rms, time_stretch
+from effect.dsp import (
+    FxContext,
+    eq,
+    limiter_gain,
+    lp,
+    modulated_delay,
+    rms,
+    time_stretch,
+)
 from effect.GenreTransformer import GenreTransformer
 from effect.presets import PRESETS
 from effect.synth import parse_chord
@@ -44,6 +52,16 @@ class TestDsp(unittest.TestCase):
             spectrum = np.abs(np.fft.rfft(middle * np.hanning(len(middle))))
             self.assertAlmostEqual(np.argmax(spectrum) / 3, 440, delta=1)
             self.assertAlmostEqual(rms(middle), rms(x), delta=0.02)
+
+    def test_modulated_delay_matches_interpolation(self):
+        """区間に分けて計算しても、全体を一度に補間した結果と一致すること"""
+        x = np.random.default_rng(0).standard_normal((2, 100_000)).astype(np.float32)
+        out = modulated_delay(x, SR, 12.0, 3.0, 0.6, np.pi / 2)
+        t = np.arange(x.shape[1])
+        for ch in range(2):
+            lfo = np.sin(2 * np.pi * 0.6 * t / SR + ch * np.pi / 2)
+            expected = np.interp(t - (12.0 + 3.0 * lfo) * SR / 1000, t, x[ch])
+            np.testing.assert_allclose(out[ch], expected, atol=1e-6)
 
     def test_limiter_guarantees_ceiling(self):
         noise = np.random.default_rng(0).standard_normal((2, SR)) * 2
