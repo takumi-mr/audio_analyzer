@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any
 
 import demucs.api
@@ -34,10 +35,20 @@ class SourceSeparatorFilter(IAudioFilter):
         self,
         target_key: str = "target",
         model_name: str = DEFAULT_SEPARATION_MODEL,
+        on_progress: Callable[[float], None] | None = None,
     ):
+        """on_progress には、分離の進み具合を 0〜1 で渡す"""
         self.target_key = target_key
         self.model_name = model_name
+        self.on_progress = on_progress
         self._separator: Any = None
+
+    def _report(self, info: dict[str, Any]) -> None:
+        """Demucs が断片ごとに渡す情報を進み具合に直す。htdemucs_ft は4つのモデルを順に使う"""
+        if self.on_progress is None or info.get("state") != "end":
+            return
+        done = min(info["segment_offset"] / max(info["audio_length"], 1), 1.0)
+        self.on_progress((info["model_idx_in_bag"] + done) / info["models"])
 
     def apply(self, signals: dict[str, AudioSignal]) -> dict[str, AudioSignal]:
         result_signals = dict(signals)
@@ -59,7 +70,9 @@ class SourceSeparatorFilter(IAudioFilter):
                 f"[Filter: SourceSeparator] モデル '{self.model_name}' をロード中 (デバイス: {device})..."
             )
             # device引数を追加して明示的にGPU/CPUを指定
-            self._separator = demucs.api.Separator(model=self.model_name, device=device)
+            self._separator = demucs.api.Separator(
+                model=self.model_name, device=device, callback=self._report
+            )
             print("[Filter: SourceSeparator] モデルのロードが完了しました。")
 
         # 2. 入力信号を2チャンネル(ステレオ)のPyTorchテンソルに変換

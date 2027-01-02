@@ -37,6 +37,7 @@ python server.py                                      # http://127.0.0.1:8000
 | `analyzer/bass_notes.py` | 拍ごとのベース音の推定 (`beat_bass_notes`)。コード推定の2方式が分数コードの判定に使う。決められない拍は `None` |
 | `analyzer/btc_ensemble.py` | BTC を入力・窓の位置・移調を変えて動かし、結果を平均する補助関数。コード推定の2方式 (`hybrid` / `btc`) が共有する |
 | `analyzer/key_segments.py` | 短い窓ごとの調の点数から転調の位置を求める補助関数。結果は `key_segments` に入る (`KeyDetectionStrategy` のみ。S-KEY では出ない) |
+| `analyzer/parallel.py` / `analyzer/hpss.py` | 独立した計算を同時に実行する `run_parallel` / librosa と結果が一致する並列版の HPSS。librosa の HPSS は遅いので、直接呼ばずこちらを使う |
 | `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数と、倍・半分に切り替わった拍の修正 (`regularize_beats`) |
 | `effect/` | ジャンル変換。`presets.py` が宣言、`GenreTransformer.py` が実行 |
 | `model/` | `AudioSignal` と、学習済みモデル (btc / skey / songformer) |
@@ -50,10 +51,13 @@ python server.py                                      # http://127.0.0.1:8000
 - **`target_other` は、どの分離モデルでも「伴奏全体」です。** 6ステムの `htdemucs_6s` では、ギターとピアノを足し戻しています。個別のステムは `target_guitar` / `target_piano`、それらを除いた残りは `target_other_rest` です。再生や変換に使うステムは、重複して足さないよう `playback_stems()` で取り出してください。
 - 再生できるステムを増やすときは、`STEM_KEYS`、`effect/GenreTransformer.py` の `ACCOMPANIMENT_STEMS`、`static/spatial-engine.js` の各シーン、`templates/index.html` の `STEMS` をそろえてください。
 - 解析には `AudioSignal.data` (モノラル) を、再生とエフェクトには `as_stereo()` を使います。
+- `target_harmonic` は、`target_other` と `target_vocal` がそろっているときは計算しません。代わりの入力としてだけ使ってください。
 - 音源分離なしや `FastStemFilter` ではボーカルなどのステムがありません。strategy は、ステムがない場合の代わりの入力を必ず用意してください。
 
 ### 解析結果の受け渡し
 - `process_multi` は strategy を順に実行し、それまでの結果を `params` として次へ渡します。**実行順に意味があります**。拍が最初で、コードはキーより前です (キー判定がコード進行を使うため)。`chorus-repeat` はキーより後です (転調 `key_segments` を使うため。なくても動きます)。
+- 互いの結果を使わない strategy は `ParallelStrategy` で同時に実行できます (サーバーのサビ検出5手法)。前の結果が要るものは入れないでください。
+- サーバーの進捗表示は、`server.py` の `progress.plan` に書いた工程と重みで決まります。工程を足したら、ここにも足してください。
 - 同じ名前のキーは後の結果で上書きされます。手法ごとの結果は `chorus_sections_repeat` のように名前を分けてください。
 - 拍が必要なときは `shared_beats(params)` を先に見て、`None` なら自前で検出します。拍を共有した場合と、しない場合の両方をテストしてください。以前、共有時だけ内部エラーになり、代替処理に隠れて気づけなかったことがあります。
 - 既定の拍は `BeatThisStrategy(fallback=SimpleBeatStrategy())` です。モデルを使えないと librosa に切り替わり、`beat_times` は出ません。比較評価では失敗に気づけるよう、`fallback` を渡さないでください。拍を使う strategy を足したら、`main.py` の `uses_beats` にも足してください。

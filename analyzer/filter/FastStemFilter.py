@@ -1,8 +1,8 @@
-import librosa
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
 from analyzer.filter.IAudioFilter import IAudioFilter
+from analyzer.hpss import percussive_audio
 from model.AudioSignal import AudioSignal
 
 
@@ -28,7 +28,7 @@ class FastStemFilter(IAudioFilter):
         print("[Filter: FastStem] HPSSによる簡易ステム分割を実行中...")
         mix = signal.as_stereo().astype(np.float32)
         sr = signal.sample_rate
-        drums = np.stack([librosa.effects.percussive(y=ch, margin=1.5) for ch in mix])
+        drums = np.stack([percussive_audio(ch, margin=1.5) for ch in mix])
         harmonic = mix - drums
         sos = butter(2, self.bass_cutoff_hz, "lowpass", fs=sr, output="sos")
         padlen = min(int(sr * 0.05), mix.shape[1] - 1)

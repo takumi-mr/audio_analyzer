@@ -5,12 +5,14 @@ BTC は1回だけだと、短いコードを前後のコードだと強い自信
 ただし 7th などの有無は、平均すると本物まで消えやすいため、解析対象の音源だけで決める。
 """
 
+from functools import partial
 from typing import Any
 
 import librosa
 import numpy as np
 import torch
 
+from analyzer.parallel import run_parallel
 from model.AudioSignal import AudioSignal
 
 SAMPLE_RATE = 22050
@@ -156,8 +158,8 @@ def _log_cqt_windows(y: np.ndarray, offset: int) -> np.ndarray:
     """10秒ごとに区切った対数 CQT (windows, 108, 144)。"""
     y = np.concatenate([np.zeros(-offset * SAMPLE_RATE, dtype=y.dtype), y])
     size = _WINDOW_SEC * SAMPLE_RATE
-    windows = []
-    for start in range(0, len(y), size):
+
+    def window(start: int) -> np.ndarray:
         segment = y[start : start + size]
         segment = np.pad(segment, (0, size - len(segment)))
         cqt = librosa.cqt(
@@ -167,7 +169,9 @@ def _log_cqt_windows(y: np.ndarray, offset: int) -> np.ndarray:
             bins_per_octave=12 * _BINS_PER_SEMITONE,
             hop_length=HOP_LENGTH,
         )
-        windows.append(np.log(np.abs(cqt[:, :_WINDOW_FRAMES]) + 1e-6).T)
+        return np.log(np.abs(cqt[:, :_WINDOW_FRAMES]) + 1e-6).T
+
+    windows = run_parallel(partial(window, start) for start in range(0, len(y), size))
     return np.stack(windows).astype(np.float32)
 
 

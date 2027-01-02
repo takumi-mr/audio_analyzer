@@ -1,9 +1,22 @@
+from collections.abc import Callable
 from typing import Any
 
 from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from reader.IAudioReader import IAudioReader
 from writer.IResultWriter import IResultWriter
+
+
+def merge_result(merged: dict[str, Any], result: dict[str, Any]) -> None:
+    """strategy の結果を merged に足す。エラーは残し、メッセージはつなげる"""
+    for k, v in result.items():
+        if k == "status":
+            if v == "error":
+                merged["status"] = "error"
+        elif k == "message":
+            merged["message"] = (merged.get("message", "") + "; " + v).strip("; ")
+        else:
+            merged[k] = v
 
 
 class AudioAnalyzer:
@@ -61,35 +74,32 @@ class AudioAnalyzer:
         strategies: list[IAnalysisStrategy],
         output_path: str,
         params: dict[str, Any] | None = None,
+        on_step: Callable[[object], None] | None = None,
     ) -> None:
-        """複数の解析戦略を一括実行し、結果をマージして出力する (性能最適化版)"""
+        """
+        複数の解析戦略を一括実行し、結果をマージして出力する (性能最適化版)
+
+        on_step には、reader・filter・strategy を実行する直前にそれ自身を渡す。
+        """
+        notify = on_step or (lambda _: None)
         # 1. 読み込み (1回のみ)
+        notify(self._reader)
         signals = {key: self._reader.read(path) for key, path in input_paths.items()}
 
         # 1.5. 事前処理の適用 (1回のみ)
         for audio_filter in self._filters:
+            notify(audio_filter)
             signals = audio_filter.apply(signals)
 
         # 2. 複数戦略の順次解析と結果のマージ
         merged_result = {"status": "success"}
         actual_params = dict(params) if params else {}
         for strategy in strategies:
+            notify(strategy)
             # これまでに蓄積された解析結果を context として strategy に提供
             step_params = dict(actual_params)
             step_params.update(merged_result)
-            result = strategy.analyze(signals, step_params)
-
-            # 各結果のインテリジェントマージ
-            for k, v in result.items():
-                if k == "status":
-                    if v == "error":
-                        merged_result["status"] = "error"
-                elif k == "message":
-                    merged_result["message"] = (
-                        merged_result.get("message", "") + "; " + v
-                    ).strip("; ")
-                else:
-                    merged_result[k] = v
+            merge_result(merged_result, strategy.analyze(signals, step_params))
 
         # 3. マージ結果を出力
         self._writer.write(output_path, merged_result)

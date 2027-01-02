@@ -169,12 +169,21 @@
         .loading-msg {
             font-size: 0.9rem;
             color: var(--text-muted);
-            animation: pulse 2s infinite;
+            font-variant-numeric: tabular-nums;
         }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 0.6; }
-            50% { opacity: 1; }
+        .progress-track {
+            max-width: 480px;
+            height: 8px;
+            margin: 1.2rem auto;
+            border-radius: 4px;
+            background: rgba(255, 255, 255, 0.08);
+            overflow: hidden;
+        }
+        .progress-fill {
+            width: 0;
+            height: 100%;
+            background: linear-gradient(90deg, var(--neon-blue), var(--neon-purple));
+            transition: width 0.5s linear;
         }
 
         /* メインプレイヤーエリア (解析後表示) */
@@ -662,8 +671,11 @@
         <!-- 解析中ローディング -->
         <div id="loading-container">
             <div class="spinner"></div>
-            <div class="loading-title">AI音源分離 & 楽曲解析を実行中</div>
-            <div class="loading-msg">曲の長さと選んだ方式により、数十秒から数分かかります。しばらくお待ちください...</div>
+            <div id="loading-title" class="loading-title" role="status"></div>
+            <div id="analysis-progress" class="progress-track" role="progressbar" aria-label="解析の進み具合" aria-valuemin="0" aria-valuemax="100">
+                <div id="analysis-progress-fill" class="progress-fill"></div>
+            </div>
+            <div id="loading-msg" class="loading-msg"></div>
         </div>
 
         <!-- 解析結果ダッシュボード -->
@@ -937,6 +949,34 @@
             }
         });
 
+        // 解析の進み具合を定期的に問い合わせて表示する。戻り値を呼ぶと止まる
+        function watchProgress(jobId) {
+            const startedAt = Date.now();
+            let stopped = false;
+            const show = (label, fraction) => {
+                const percent = Math.round(fraction * 100);
+                const seconds = (Date.now() - startedAt) / 1000;
+                $('loading-title').textContent = label;
+                $('analysis-progress').setAttribute('aria-valuenow', percent);
+                $('analysis-progress-fill').style.width = `${percent}%`;
+                $('loading-msg').textContent = `${percent}%　経過 ${formatTime(seconds)}`;
+            };
+            let state = { label: 'アップロード中', fraction: 0 };
+            const poll = async () => {
+                try {
+                    // 受け付け前と完了後は 404 になるため、直前の表示を続ける
+                    const response = await fetch(`/api/progress/${jobId}`);
+                    if (response.ok) state = await response.json();
+                } catch { /* 通信の失敗は解析の要求側で知らせる */ }
+                if (stopped) return;
+                show(state.label, state.fraction);
+                setTimeout(poll, 500);
+            };
+            show(state.label, state.fraction);
+            poll();
+            return () => { stopped = true; show('ステムを読み込み中', 1); };
+        }
+
         // ファイルアップロード ＆ 解析要求
         function handleFile(file) {
             uploadZone.style.display = 'none';
@@ -948,7 +988,9 @@
             const formData = new FormData();
             formData.append('file', file);
 
-            const query = new URLSearchParams(Object.assign({}, ...selectedOptions.map((o) => o.query)));
+            const jobId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            const query = new URLSearchParams(Object.assign({ job_id: jobId }, ...selectedOptions.map((o) => o.query)));
+            const stopProgress = watchProgress(jobId);
             fetch(`/api/analyze?${query}`, {
                 method: 'POST',
                 body: formData
@@ -958,6 +1000,7 @@
                 return res.json();
             })
             .then(async data => {
+                stopProgress();
                 await audioPlayer.load({ key: 'original', stems: data.stems, timeRatio: 1 });
                 analysisResult = data;
                 loadingContainer.style.display = 'none';
@@ -965,6 +1008,7 @@
                 initDashboard(data);
             })
             .catch(err => {
+                stopProgress();
                 alert(err.message);
                 uploadZone.style.display = 'block';
                 $('analysis-options').style.display = '';

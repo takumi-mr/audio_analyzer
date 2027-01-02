@@ -104,6 +104,17 @@ class TestAudioFilters(unittest.TestCase):
         self.assertNotIn("target_other_rest", result)
         self.assertIs(playback_stems(result)["other"], result["target_other"])
 
+    def test_separation_progress_covers_all_models(self):
+        seen = []
+        separator = SourceSeparatorFilter(on_progress=seen.append)
+        info = {"models": 4, "audio_length": 200, "state": "end"}
+        separator._report({**info, "model_idx_in_bag": 0, "segment_offset": 100})
+        separator._report({**info, "model_idx_in_bag": 3, "segment_offset": 220})
+        separator._report(
+            {**info, "model_idx_in_bag": 3, "segment_offset": 0, "state": "start"}
+        )
+        self.assertEqual(seen, [0.125, 1.0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 from analyzer.AudioAnalyzer import AudioAnalyzer
 from analyzer.filter.IAudioFilter import IAudioFilter
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.strategy.ParallelStrategy import ParallelStrategy
 from model.AudioSignal import AudioSignal
 from reader.IAudioReader import IAudioReader
 from writer.IResultWriter import IResultWriter
@@ -93,6 +94,35 @@ class TestAudioAnalyzer(unittest.TestCase):
         mock_writer.write.assert_called_once_with(
             "similarity.json", {"similarity": 0.85}
         )
+
+    def test_steps_are_reported_in_order(self):
+        reader, writer = MagicMock(spec=IAudioReader), MagicMock(spec=IResultWriter)
+        audio_filter = MagicMock(spec=IAudioFilter)
+        first, second = MagicMock(spec=IAnalysisStrategy), MagicMock()
+        first.analyze.return_value = {"a": 1}
+        second.analyze.return_value = {"b": 2}
+        steps = []
+        AudioAnalyzer(reader, writer, first, [audio_filter]).process_multi(
+            {"target": "x.wav"}, [first, second], "out.json", on_step=steps.append
+        )
+        self.assertEqual(steps, [reader, audio_filter, first, second])
+        writer.write.assert_called_once_with(
+            "out.json", {"status": "success", "a": 1, "b": 2}
+        )
+
+    def test_parallel_strategy_merges_like_sequential(self):
+        """前の結果を受け取り、エラーは残し、同じキーは並び順で後のものを使う"""
+        results = [
+            {"status": "error", "message": "x", "k": 1},
+            {"status": "success", "message": "y", "k": 2},
+        ]
+        strategies = [MagicMock(spec=IAnalysisStrategy) for _ in results]
+        for strategy, result in zip(strategies, results, strict=True):
+            strategy.analyze.return_value = result
+        merged = ParallelStrategy(strategies).analyze({}, {"tempo_bpm": 120})
+        self.assertEqual(merged, {"status": "error", "message": "x; y", "k": 2})
+        for strategy in strategies:
+            strategy.analyze.assert_called_once_with({}, {"tempo_bpm": 120})
 
 
 if __name__ == "__main__":

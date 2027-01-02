@@ -1,3 +1,4 @@
+from functools import partial
 from typing import Any
 
 import librosa
@@ -13,10 +14,26 @@ from analyzer.btc_ensemble import (
     pool_by_beat,
 )
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
+from analyzer.parallel import run_parallel
 from model.AudioSignal import AudioSignal
 
 # 正解のある12曲で 3.5 / 2.0 / 1.0 / 0.3 を比べて決めた (README「解析精度の現状」)
 DEFAULT_BASS_WEIGHT = 1.0
+
+
+def _blended_chroma(
+    y: np.ndarray, sr: int, hop_length: int
+) -> tuple[float, np.ndarray]:
+    """(ピッチのずれ, CQT と CENS を半分ずつ混ぜたクロマ)"""
+    tuning = librosa.estimate_tuning(y=y, sr=sr)
+    options = {"y": y, "sr": sr, "hop_length": hop_length, "tuning": tuning}
+    cqt, cens = run_parallel(
+        [
+            partial(librosa.feature.chroma_cqt, **options),
+            partial(librosa.feature.chroma_cens, **options),
+        ]
+    )
+    return tuning, 0.5 * cqt + 0.5 * cens
 
 
 class ChordEstimationStrategy(IAnalysisStrategy):
@@ -270,18 +287,15 @@ class ChordEstimationStrategy(IAnalysisStrategy):
         sr = signal.sample_rate
         hop_length = 512
 
-        # チューニング補正
-        tuning = librosa.estimate_tuning(y=signal.data, sr=sr)
+        # 2. チューニング補正とクロマ特徴量の抽出 (伴奏とベースを同時に計算する)
+        sources = [signal.data]
+        if has_bass:
+            sources.append(signals["target_bass"].data)
+        extracted = run_parallel(
+            partial(_blended_chroma, y, sr, hop_length) for y in sources
+        )
+        tuning, chroma = extracted[0]
         print(f"  - 推定ピッチズレ(Tuning): {tuning:+.2f} セント")
-
-        # 2. クロマ特徴量の抽出 (CENSとCQTをブレンド)
-        chroma_cqt = librosa.feature.chroma_cqt(
-            y=signal.data, sr=sr, hop_length=hop_length, tuning=tuning
-        )
-        chroma_cens = librosa.feature.chroma_cens(
-            y=signal.data, sr=sr, hop_length=hop_length, tuning=tuning
-        )
-        chroma = 0.5 * chroma_cqt + 0.5 * chroma_cens
 
         # 3. ビート検出 (リズムセクションがある場合はドラム/ベースを優先してアタックを正確に捕捉)
         if "target_drums" in signals and "target_bass" in signals:
@@ -358,15 +372,7 @@ class ChordEstimationStrategy(IAnalysisStrategy):
                 print(f"[Warning] ベース音の推定に失敗しました: {e}")
 
             # 2. CQT + CENS ハイブリッド・ベースクロマ
-            bass_tuning = librosa.estimate_tuning(y=y_bass, sr=sr)
-            chroma_b_cqt = librosa.feature.chroma_cqt(
-                y=y_bass, sr=sr, hop_length=hop_length, tuning=bass_tuning
-            )
-            chroma_b_cens = librosa.feature.chroma_cens(
-                y=y_bass, sr=sr, hop_length=hop_length, tuning=bass_tuning
-            )
-            chroma_bass_raw = 0.5 * chroma_b_cqt + 0.5 * chroma_b_cens
-
+            _, chroma_bass_raw = extracted[1]
             chroma_bass_sync = librosa.util.sync(
                 chroma_bass_raw, beat_frames.tolist(), aggregate=np.median
             )

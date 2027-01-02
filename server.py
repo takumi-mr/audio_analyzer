@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 import soundfile as sf
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -43,6 +43,7 @@ from analyzer.strategy.ChorusDetectionStrategy import ChorusDetectionStrategy
 from analyzer.strategy.ChorusDetectionVocalStrategy import ChorusDetectionVocalStrategy
 from analyzer.strategy.GenreClassificationStrategy import GenreClassificationStrategy
 from analyzer.strategy.KeyDetectionStrategy import KeyDetectionStrategy
+from analyzer.strategy.ParallelStrategy import ParallelStrategy
 from analyzer.strategy.SimpleBeatStrategy import SimpleBeatStrategy
 from analyzer.strategy.SKeyStrategy import SKeyStrategy
 from effect.GenreTransformer import GenreTransformer
@@ -225,6 +226,43 @@ def get_stem(track_id: str, variant: str, stem: str):
     return FileResponse(path, media_type="audio/flac")
 
 
+class AnalysisProgress:
+    """解析の進み具合。工程ごとの重みは、RTX 3070 で5分の曲を解析したときのおよその秒数"""
+
+    def __init__(self) -> None:
+        self.label = "準備中"
+        self.fraction = 0.0
+        self._stages: list[tuple[object, str, float]] = []
+        self._current = -1
+
+    def plan(self, stages: list[tuple[object, str, float]]) -> None:
+        self._stages = stages
+
+    def start(self, step: object) -> None:
+        for i, (stage, label, _) in enumerate(self._stages):
+            if stage is step:
+                self._current, self.label = i, label
+                self.advance(0.0)
+
+    def advance(self, done: float) -> None:
+        """今の工程がどこまで進んだか (0〜1) を、全体の割合に直す"""
+        weights = [weight for _, _, weight in self._stages]
+        finished = sum(weights[: self._current]) + weights[self._current] * done
+        self.fraction = finished / sum(weights)
+
+
+_progress: dict[str, AnalysisProgress] = {}
+
+
+@app.get("/api/progress/{job_id}")
+def get_progress(job_id: str) -> dict[str, Any]:
+    """/api/analyze に渡した job_id の進み具合を返す。終わった解析は 404 になる"""
+    progress = _progress.get(job_id)
+    if progress is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"label": progress.label, "fraction": round(progress.fraction, 3)}
+
+
 @app.post("/api/analyze")
 def analyze_audio(
     file: UploadFile = File(...),
@@ -236,6 +274,7 @@ def analyze_audio(
     beat_engine: Literal["librosa", "beat_this"] = "beat_this",
     key_engine: Literal["rules", "skey"] = "rules",
     chord_bass_weight: float = DEFAULT_BASS_WEIGHT,
+    job_id: str | None = Query(None, pattern=r"^[A-Za-z0-9-]{1,64}$"),
 ):
     filename = file.filename or "uploaded_file"
     # 1. サポートフォーマットの検証
@@ -257,16 +296,24 @@ def analyze_audio(
         ) from e
 
     # 3. AudioAnalyzerでフル解析を一括実行 (読込・Demucs分離は1回のみ)
+    progress = AnalysisProgress()
+    if job_id:
+        _progress[job_id] = progress
     try:
         reader = LibrosaAudioReader()
         mem_writer = InMemoryResultWriter()
 
         # 音源分離およびドラムアタック強調前処理フィルター
         stem_export = StemExportFilter(_variant_dir(track_id, "original"))
-        filters: list[IAudioFilter] = [
+        separator = (
             FastStemFilter()
             if separation == "fast"
-            else SourceSeparatorFilter(model_name=separation_model),
+            else SourceSeparatorFilter(
+                model_name=separation_model, on_progress=progress.advance
+            )
+        )
+        filters: list[IAudioFilter] = [
+            separator,
             stem_export,
             BandSplitterFilter(target_key="target_drums", cutoff_hz=150.0),
             CompressorFilter(target_key="target_drums_low", threshold=0.2, ratio=3.0),
@@ -280,24 +327,44 @@ def analyze_audio(
         input_paths = {"target": temp_path}
 
         # 全ての解析戦略を一括実行 (process_multi で読込・分離が1回のみ)
-        # サビ検出は5手法を並走させ、比較できるようにする
-        strategies: list[IAnalysisStrategy] = [
+        beat = (
             BeatThisStrategy(fallback=SimpleBeatStrategy())
             if beat_engine == "beat_this"
-            else SimpleBeatStrategy(),
-            ChordEstimationStrategy(
-                engine=chord_engine or "hybrid", bass_weight=chord_bass_weight
-            ),
-            SKeyStrategy() if key_engine == "skey" else KeyDetectionStrategy(),
-            ChorusDetectionStrategy(),  # 手法A: RMS + スペクトル重心
-            ChorusDetectionVocalStrategy(),  # 手法B: ボーカル分離 + 適応閾値
-            ChorusDetectionSSMStrategy(),  # 手法C: 自己類似行列(SSM)構造解析
-            ChorusDetectionBeatSSMStrategy(),  # 手法D: ビート同期SSM + 対角パス強調
-            ChorusDetectionRepeatStrategy(),  # 手法E: 繰り返される区間の組 (既定)
-            GenreClassificationStrategy(),
-        ]
+            else SimpleBeatStrategy()
+        )
+        chord = ChordEstimationStrategy(
+            engine=chord_engine or "hybrid", bass_weight=chord_bass_weight
+        )
+        key = SKeyStrategy() if key_engine == "skey" else KeyDetectionStrategy()
+        # サビ検出は5手法を同時に実行し、比較できるようにする
+        chorus = ParallelStrategy(
+            [
+                ChorusDetectionStrategy(),  # 手法A: RMS + スペクトル重心
+                ChorusDetectionVocalStrategy(),  # 手法B: ボーカル分離 + 適応閾値
+                ChorusDetectionSSMStrategy(),  # 手法C: 自己類似行列(SSM)構造解析
+                ChorusDetectionBeatSSMStrategy(),  # 手法D: ビート同期SSM + 対角パス強調
+                ChorusDetectionRepeatStrategy(),  # 手法E: 繰り返される区間の組 (既定)
+            ]
+        )
+        genre = GenreClassificationStrategy()
+        strategies: list[IAnalysisStrategy] = [beat, chord, key, chorus, genre]
 
-        analyzer.process_multi(input_paths, strategies, "dummy_path")
+        separation_weight = 30 if separation_model == "htdemucs_ft" else 10
+        progress.plan(
+            [
+                (reader, "曲を読み込み中", 1),
+                (separator, "音源を分離中", separation_weight),
+                (stem_export, "ステムを保存中", 2),
+                (beat, "拍を検出中", 2),
+                (chord, "コードを推定中", 11),
+                (key, "キーを推定中", 5),
+                (chorus, "サビを検出中", 10),
+                (genre, "ジャンルを判定中", 8),
+            ]
+        )
+        analyzer.process_multi(
+            input_paths, strategies, "dummy_path", on_step=progress.start
+        )
 
         result_data = dict(mem_writer.result)
         result_data["audio_url"] = f"/api/audio/{unique_filename}"
@@ -322,6 +389,9 @@ def analyze_audio(
         raise HTTPException(
             status_code=500, detail=f"Analysis pipeline error: {e!s}"
         ) from e
+    finally:
+        if job_id:
+            _progress.pop(job_id, None)
 
 
 @app.get("/api/audio/{filename}")
