@@ -62,7 +62,7 @@ audio_analyzer/
 ├── effect/                   # ジャンル変換 (DSP、合成音源、プリセット)
 ├── model/                    # AudioSignal と、学習済みモデルの読み込み・推論 (btc, skey, scnet, songformer)
 ├── reader/ / writer/         # 音声の読み込み / JSON出力
-├── templates/ / static/      # Web UI / 立体音響エンジン (Web Audio API)
+├── frontend/                 # Web UI (React + TypeScript + Vite)。立体音響エンジンは src/audio/
 ├── benchmarks/               # ベンチマークの正解データと音源生成スクリプト
 ├── tests/                    # 単体テスト
 ├── requirements.txt          # 依存ライブラリ
@@ -91,6 +91,15 @@ Python 3.12 で開発しています。M4A / AAC を読み込む場合は [ffmpe
    pip install --upgrade pip
    pip install -r requirements.txt
    ```
+
+3. **画面のビルド** (Web UI を使う場合のみ。[Node.js](https://nodejs.org/) 24 で確認):
+   ```bash
+   cd frontend
+   npm ci
+   npm run build
+   cd ..
+   ```
+   `git pull` で `frontend/` が変わったときも、もう一度実行してください。
 
 学習済みモデル (Demucs / BTC / AST / Beat This!) の重みは、それぞれ初めて使うときに自動でダウンロードします。S-KEY の重みはリポジトリに同梱しています。
 
@@ -203,9 +212,13 @@ python main.py -i song_a.mp3 -r song_b.mp3 -s similarity
 
 ### 1. Web サーバーの起動
 
+先に[画面のビルド](#-セットアップ-導入方法)が必要です。
+
 ```bash
 python server.py
 ```
+
+画面を開発するときは、別のターミナルで `cd frontend` のあと `npm run dev` も実行し、[http://127.0.0.1:5173](http://127.0.0.1:5173) を開きます。保存した変更がすぐ画面に反映され、解析は `server.py` が受け持ちます。
 
 ### 2. ブラウザでアクセス
 
@@ -541,9 +554,6 @@ python evaluate.py songs
 ### 1. さらなる精度向上アプローチ (TODO)
 - [ ] **短いコードと分数コードの見逃しを減らす**: 1拍のコードは約3分の2、分数コードも約3分の2を見逃す (「[市販曲でのコード進行](#市販曲でのコード進行)」を参照)。
 
-### 2. Web UI の SPA 化 (TODO)
-- [ ] `templates/index.html` 1ファイルの画面を、SPA に作り直す。
-
 ---
 
 ## 🧪 テストと静的チェック
@@ -553,6 +563,12 @@ python -m unittest discover -s tests -p "test_*.py"
 ruff check .
 ruff format --check .
 pyright
+
+# 画面
+cd frontend
+npm run lint
+npm test
+npm run build   # 型チェックを含む
 ```
 
-GitHub Actions では Ruff、Pyright、単体テストを実行します。単体テストは Linux の CPU 環境で動きます。
+GitHub Actions では Ruff、Pyright、単体テストと、画面のチェックを実行します。Python の単体テストは Linux の CPU 環境で動きます。

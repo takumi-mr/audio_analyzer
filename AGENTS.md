@@ -16,10 +16,18 @@ python -m unittest discover -s tests -p "test_*.py"   # 全テスト
 python -m unittest tests.test_effect                  # 1ファイルだけ
 ruff check . && ruff format --check .                 # CI と同じ
 pyright                                               # CI と同じ
-python server.py                                      # http://127.0.0.1:8000
+python server.py                                      # http://127.0.0.1:8000 (画面は先にビルドが必要)
 ```
 
-- CI (`.github/workflows/ci.yml`) は Ruff、Pyright、単体テストを実行します。単体テストは Linux の CPU で動くため、GPU と Windows での動作は手元で確かめてください。
+Web UI は `frontend/` で操作します。
+
+```bash
+npm ci
+npm run dev                                           # http://127.0.0.1:5173 (/api は 8000 番へ転送)
+npm run lint && npm test && npm run build             # CI と同じ。build は型チェックも行う
+```
+
+- CI (`.github/workflows/ci.yml`) は Ruff、Pyright、画面 (Lint・テスト・ビルド)、単体テストを実行します。Python の単体テストは Linux の CPU で動くため、GPU と Windows での動作は手元で確かめてください。
 - CI のテストが使うモデルの重みはキャッシュしています。取得する重みを変えたら、`ci.yml` のキャッシュのキー (`model-weights-v1`) の番号を上げてください。
 - テストの一部は実際の学習済みモデルを動かします。初回は重みのダウンロードが必要です。
 - テストを並列に実行するときは、`temp_uploads/` を共有する `test_api` と `test_remix_api` を同じプロセスにまとめてください。
@@ -41,7 +49,7 @@ python server.py                                      # http://127.0.0.1:8000
 | `analyzer/beat_grid.py` | 共有された拍・小節頭を読むための補助関数と、倍・半分に切り替わった拍の修正 (`regularize_beats`) |
 | `effect/` | ジャンル変換。`presets.py` が宣言、`GenreTransformer.py` が実行 |
 | `model/` | `AudioSignal` と、学習済みモデル (btc / skey / songformer) |
-| `templates/index.html`, `static/spatial-engine.js` | Web UI (ビルド工程なし) |
+| `frontend/` | Web UI (React + TypeScript + Vite)。`src/audio/` が再生と立体音響、`src/components/` が画面、`src/types.ts` が API の型。`server.py` は `frontend/dist/` を配信する |
 | `evaluate.py` / `benchmark.py` | 手元の曲での方式比較 / 正解データつきの採点 |
 
 ## 守ること
@@ -49,7 +57,7 @@ python server.py                                      # http://127.0.0.1:8000
 ### シグナル辞書
 - キーは `target` と、`target_vocal` / `target_drums` / `target_bass` / `target_other` などです。Demucs の `vocals` は、ここでは **`target_vocal` (単数形)** になります。保存するステム名は `vocals` で、対応表は `analyzer/filter/StemExportFilter.py` の `STEM_KEYS` です。
 - **`target_other` は、どの分離モデルでも「伴奏全体」です。** 6ステムの `htdemucs_6s` では、ギターとピアノを足し戻しています。個別のステムは `target_guitar` / `target_piano`、それらを除いた残りは `target_other_rest` です。再生や変換に使うステムは、重複して足さないよう `playback_stems()` で取り出してください。
-- 再生できるステムを増やすときは、`STEM_KEYS`、`effect/GenreTransformer.py` の `ACCOMPANIMENT_STEMS`、`static/spatial-engine.js` の各シーン、`templates/index.html` の `STEMS` をそろえてください。
+- 再生できるステムを増やすときは、`STEM_KEYS`、`effect/GenreTransformer.py` の `ACCOMPANIMENT_STEMS`、`frontend/src/types.ts` の `STEM_NAMES` をそろえてください。`STEM_NAMES` に足すと、シーンの配置 (`audio/scenes.ts`) や表示名 (`stems.ts`) の不足は型チェックで分かります。
 - 解析には `AudioSignal.data` (モノラル) を、再生とエフェクトには `as_stereo()` を使います。
 - `target_harmonic` は、`target_other` と `target_vocal` がそろっているときは計算しません。代わりの入力としてだけ使ってください。
 - 音源分離なしや `FastStemFilter` ではボーカルなどのステムがありません。strategy は、ステムがない場合の代わりの入力を必ず用意してください。
@@ -65,7 +73,7 @@ python server.py                                      # http://127.0.0.1:8000
 
 ### 方式の追加
 - 新しい方式は選択肢として足し、既定は変えません。既定を変えるのは `evaluate.py` などで効果を測ってからにします。
-- CLI と API は組み立てが別なので、`main.py` と `server.py` の両方に足すか検討してください。Web UI の選択肢は `templates/index.html` の `ANALYSIS_OPTIONS` です。拍の方式は `remix.py` にもあります。
+- CLI と API は組み立てが別なので、`main.py` と `server.py` の両方に足すか検討してください。Web UI の選択肢は `frontend/src/analysisOptions.ts` です。拍の方式は `remix.py` にもあります。
 - 新しいジャンル変換は、`effect/presets.py` の `PRESETS` に1件追加するだけです。
 
 ### 外部モデルとライセンス
@@ -79,16 +87,21 @@ python server.py                                      # http://127.0.0.1:8000
 - `benchmark.py` は Demucs の乱数を固定していないため、分離ありの値は揺れます。`evaluate.py` は曲ごとに固定しています。
 - test 分割はパラメータ調整に使いません。
 
+### Web UI
+- 再生位置は毎秒20回変わります。コンポーネントでは `usePlayer((s) => ...)` で必要な値だけを取り出してください。毎回新しい配列やオブジェクトを返すと、描画が止まらなくなります。
+- プレイヤーの設定 (`SpatialSettings`) は書き換えず、`player.updateSettings` などで変えてください。
+- 解析結果のキーを変えたら `frontend/src/types.ts` も変えてください。Python 側との食い違いは自動では検出されません。
+
 ### サーバー
 - `temp_uploads/` はサーバー起動時にフォルダごと削除されます。残したいファイルを置かないでください。
 - URL 由来の値をパスに使うときは、`_track_dir` / `_variant_dir` のように名前を検証します。
 
 ## コミットしないもの
 
-音源 (`*.wav`)、モデルの重み (`*.pt` など)、`songs/`、`eval_out/`、`temp_uploads/` は `.gitignore` 済みです。例外として、S-KEY の重み `model/skey/skey.safetensors` は同梱しています。MP3 などは除外されないので、曲は `songs/` に置いてください。
+音源 (`*.wav`)、モデルの重み (`*.pt` など)、`songs/`、`eval_out/`、`temp_uploads/` は `.gitignore` 済みです。画面のビルド結果 (`frontend/dist/`) と `frontend/node_modules/` も同じです。例外として、S-KEY の重み `model/skey/skey.safetensors` は同梱しています。MP3 などは除外されないので、曲は `songs/` に置いてください。
 
 ## 変更を終える前に
 
-1. Ruff、Pyright、全テストを実行する
+1. Ruff、Pyright、全テストを実行する (`frontend/` を変えたら `npm run lint && npm test && npm run build` も)
 2. CLI オプション、API、出力キー、フォルダ構成を変えたら README.md を更新する
 3. ここに書いた約束ごとが変わったら AGENTS.md も更新する

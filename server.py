@@ -52,10 +52,11 @@ from reader.LibrosaAudioReader import LibrosaAudioReader
 from writer.IResultWriter import IResultWriter
 
 UPLOAD_DIR = os.path.abspath("temp_uploads")
-TEMPLATES_DIR = os.path.abspath("templates")
-STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+# frontend/ で npm run build した結果。Git には含まれない
+FRONTEND_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "frontend", "dist"
+)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-os.makedirs(TEMPLATES_DIR, exist_ok=True)
 
 
 # lifespan ハンドラでスタートアップのクリーンアップ処理
@@ -67,7 +68,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[Warning] Failed to clean up upload dir on startup: {e}")
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    os.makedirs(TEMPLATES_DIR, exist_ok=True)
     yield
 
 
@@ -81,7 +81,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+# ビルド前でも API は使えるよう、フォルダの有無は確かめない
+app.mount(
+    "/assets",
+    StaticFiles(directory=os.path.join(FRONTEND_DIR, "assets"), check_dir=False),
+    name="assets",
+)
 
 
 class InMemoryResultWriter(IResultWriter):
@@ -96,14 +101,16 @@ class InMemoryResultWriter(IResultWriter):
 
 @app.get("/", response_class=HTMLResponse)
 def read_index():
-    index_path = os.path.join(TEMPLATES_DIR, "index.html")
+    index_path = os.path.join(FRONTEND_DIR, "index.html")
     if not os.path.exists(index_path):
-        raise HTTPException(
-            status_code=404,
-            detail="Frontend HTML file not found in 'templates/' directory.",
+        return HTMLResponse(
+            '<meta charset="UTF-8"><p>画面がまだビルドされていません。frontend フォルダで '
+            "<code>npm ci</code> と <code>npm run build</code> を実行してから、"
+            "このページを開き直してください。</p>",
+            status_code=503,
         )
-    with open(index_path, encoding="utf-8") as f:
-        return f.read()
+    # ビルドし直したら必ず新しい画面になるよう、毎回サーバーに確認させる
+    return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
 
 # ---------------------------------------------------------------- トラック保存領域
