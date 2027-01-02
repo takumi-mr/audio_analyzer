@@ -4,7 +4,7 @@ from collections.abc import Sequence
 import librosa
 import numpy as np
 
-from analyzer.bass_notes import beat_bass_notes
+from analyzer.bass_notes import add_slash_basses, beat_bass_notes
 from analyzer.strategy.BTCChordEstimationStrategy import BTCChordEstimationStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from model.AudioSignal import AudioSignal
@@ -53,6 +53,45 @@ class TestBeatBassNotes(unittest.TestCase):
         beats = np.array([0.0, 0.5])
         self.assertEqual(beat_bass_notes(np.zeros(SR), SR, beats, 1.0), [None, None])
         self.assertEqual(beat_bass_notes(np.zeros(0), SR, beats, 1.0), [None, None])
+
+
+class TestAddSlashBasses(unittest.TestCase):
+    def slashes(self, names, basses, downbeats=None):
+        chords = [
+            {"chord": n, "root": n, "bass": n, "is_slash": False} for n in names.split()
+        ]
+        beats = np.arange(len(chords)) * 0.5
+        bars = None if downbeats is None else np.array(downbeats) * 0.5
+        add_slash_basses(chords, basses, beats, bars)
+        return " ".join(c["chord"] for c in chords)
+
+    def test_passing_notes_are_ignored(self):
+        self.assertEqual(
+            self.slashes("D D D D G G", [2, 2, 2, 9, 7, 11]), "D D D D G G"
+        )
+        # 1拍だけのコードでは、ベースが違っても決めない
+        self.assertEqual(self.slashes("C D C", [0, 9, 0]), "C D C")
+
+    def test_held_bass_becomes_slash(self):
+        self.assertEqual(
+            self.slashes("D D D D G G", [6, 6, None, 6, 11, 11]),
+            "D/F# D/F# D/F# D/F# G/B G/B",
+        )
+
+    def test_bass_moving_by_bar(self):
+        """1つのコードの中でベースが小節ごとに動く。小節頭の位置に合わせて区切る"""
+        basses = [0, 0, 11, 11, 11, 9, 9, 7]
+        self.assertEqual(
+            self.slashes("C C C C C C C C", basses, [2, 5]),
+            "C C C/B C/B C/B C C C",
+        )
+        basses = [0, 0, 0, 0, 11, 11, 11, 11]
+        self.assertEqual(
+            self.slashes("C C C C C C C C", basses), "C C C C C/B C/B C/B C/B"
+        )
+
+    def test_no_chord_is_kept(self):
+        self.assertEqual(self.slashes("N N", [0, 0]), "N N")
 
 
 class TestSlashChords(unittest.TestCase):

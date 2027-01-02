@@ -34,7 +34,7 @@ python server.py                                      # http://127.0.0.1:8000
 | `main.py` / `remix.py` / `server.py` | 解析CLI / 変換CLI / Web API。それぞれが使う filter と strategy を組み立てる |
 | `analyzer/filter/` | `IAudioFilter` の実装。シグナル辞書に加工結果を足して返す |
 | `analyzer/strategy/` | `IAnalysisStrategy` の実装。結果を dict で返す |
-| `analyzer/bass_notes.py` | 拍ごとのベース音の推定 (`beat_bass_notes`)。コード推定の2方式が分数コードの判定に使う。決められない拍は `None` |
+| `analyzer/bass_notes.py` | 拍ごとのベース音の推定 (`beat_bass_notes`)。決められない拍は `None`。コード推定の2方式は `add_slash_basses` で、コードの続く間をまとめて見て分数コードにする (拍ごとに付けると経過音を拾い、適中率が14%まで下がる) |
 | `analyzer/btc_ensemble.py` | BTC を入力・窓の位置・移調を変えて動かし、結果を平均する補助関数。コード推定の2方式 (`hybrid` / `btc`) が共有する |
 | `analyzer/key_segments.py` | 短い窓ごとの調の点数から転調の位置を求める補助関数。結果は `key_segments` に入る (`KeyDetectionStrategy` のみ。S-KEY では出ない) |
 | `analyzer/parallel.py` / `analyzer/hpss.py` | 独立した計算を同時に実行する `run_parallel` / librosa と結果が一致する並列版の HPSS。librosa の HPSS は遅いので、直接呼ばずこちらを使う |
