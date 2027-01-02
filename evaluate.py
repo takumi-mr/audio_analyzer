@@ -464,7 +464,7 @@ def analyze_folder(
     settings = {
         "separation": None if args.no_separation else args.separation_model,
         "chord_engine": args.chord_engine,
-        "chord": "btc-ensemble",
+        "chord": "btc-ensemble-slash",
         # 既定値が変わっても、別の重みで解析した結果を再利用しないように記録する
         "chord_bass_weight": args.chord_bass_weight,
         # chord と chorus は、方式を変えたら名前も変え、解析し直す

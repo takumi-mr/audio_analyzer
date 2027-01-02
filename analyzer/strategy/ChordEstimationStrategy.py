@@ -6,8 +6,8 @@ import numpy as np
 import torch
 from torch import nn
 
-from analyzer.bass_notes import beat_bass_notes
-from analyzer.beat_grid import shared_beats, tempo_from_beats
+from analyzer.bass_notes import add_slash_basses, beat_bass_notes
+from analyzer.beat_grid import shared_beats, shared_downbeats, tempo_from_beats
 from analyzer.btc_ensemble import (
     chord_probabilities,
     ensemble_inputs,
@@ -645,51 +645,26 @@ class ChordEstimationStrategy(IAnalysisStrategy):
         # 8. Viterbiデコーディング
         path = librosa.sequence.viterbi(prob_np, transition_matrix)
 
-        # 9. オンコード (分数コード / 転回形) のデコード
+        # 9. 拍ごとのコード。1拍だけ違うコードは前後にそろえる
         beat_chord_info: list[dict[str, Any]] = []
-        for idx_b, path_idx in enumerate(path):
-            raw_c = self.chord_names[path_idx]
-            root_idx = self.chord_roots[path_idx]
-            root_name = self.pitch_classes[root_idx]
-            suffix = raw_c[len(root_name) :]
-
-            bass_p = (
-                beat_bass_pitches[idx_b] if idx_b < len(beat_bass_pitches) else None
+        for path_idx in path:
+            root_name = self.pitch_classes[self.chord_roots[path_idx]]
+            beat_chord_info.append(
+                {
+                    "chord": self.chord_names[path_idx],
+                    "root": root_name,
+                    "bass": root_name,
+                    "is_slash": False,
+                }
             )
+        for i in range(1, len(beat_chord_info) - 1):
+            if beat_chord_info[i - 1]["chord"] == beat_chord_info[i + 1]["chord"]:
+                beat_chord_info[i] = dict(beat_chord_info[i - 1])
 
-            # ベース音が明確に検出され、ルート音と異なる場合のオンコード判定
-            if bass_p is not None and bass_p != root_idx:
-                bass_name = self.pitch_classes[bass_p]
-                # 転回形・ペダルポイント・分数コードとして認識
-                slash_name = f"{raw_c}/{bass_name}"
-                beat_chord_info.append(
-                    {
-                        "chord": slash_name,
-                        "root": root_name,
-                        "bass": bass_name,
-                        "is_slash": True,
-                        "base_chord": raw_c,
-                    }
-                )
-            else:
-                beat_chord_info.append(
-                    {
-                        "chord": raw_c,
-                        "root": root_name,
-                        "bass": root_name,
-                        "is_slash": False,
-                        "base_chord": raw_c,
-                    }
-                )
-
-        # 10. 時間平滑化ポストフィルタリング (1拍のみの孤立ノイズコード平滑化)
-        if len(beat_chord_info) >= 3:
-            for i in range(1, len(beat_chord_info) - 1):
-                if (
-                    beat_chord_info[i - 1]["chord"] == beat_chord_info[i + 1]["chord"]
-                    and beat_chord_info[i]["chord"] != beat_chord_info[i - 1]["chord"]
-                ):
-                    beat_chord_info[i] = dict(beat_chord_info[i - 1])
+        # 10. オンコード (分数コード / 転回形)
+        add_slash_basses(
+            beat_chord_info, beat_bass_pitches, beat_times, shared_downbeats(params)
+        )
 
         # 11. 連続区間の圧縮 (0.0秒〜楽曲末尾まで完全カバレッジ)
         total_duration = float(len(signal.data) / sr)

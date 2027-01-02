@@ -4,8 +4,8 @@ import librosa
 import numpy as np
 import torch
 
-from analyzer.bass_notes import beat_bass_notes
-from analyzer.beat_grid import shared_beats, tempo_from_beats
+from analyzer.bass_notes import add_slash_basses, beat_bass_notes
+from analyzer.beat_grid import shared_beats, shared_downbeats, tempo_from_beats
 from analyzer.btc_ensemble import (
     chord_probabilities,
     ensemble_inputs,
@@ -202,50 +202,22 @@ class BTCChordEstimationStrategy(IAnalysisStrategy):
             )
             raw_chord = chord_meta["chord"]
             root_name = chord_meta.get("root")
-            root_pitch = chord_meta.get("root_pitch")
-            _suffix = chord_meta.get("suffix", "")
-
-            # ベース音との照合によるオンコード（分数コード）合成
-            bass_p = (
-                beat_bass_pitches[b_idx] if b_idx < len(beat_bass_pitches) else None
+            beat_chord_info.append(
+                {
+                    "chord": raw_chord,
+                    "root": root_name or "N",
+                    "bass": root_name or "N",
+                    "is_slash": False,
+                }
             )
 
-            if (
-                raw_chord not in ["N", "X"]
-                and root_pitch is not None
-                and bass_p is not None
-                and bass_p != root_pitch
-            ):
-                bass_name = self.pitch_classes[bass_p]
-                slash_name = f"{raw_chord}/{bass_name}"
-                beat_chord_info.append(
-                    {
-                        "chord": slash_name,
-                        "root": root_name,
-                        "bass": bass_name,
-                        "is_slash": True,
-                        "base_chord": raw_chord,
-                    }
-                )
-            else:
-                beat_chord_info.append(
-                    {
-                        "chord": raw_chord,
-                        "root": root_name or "N",
-                        "bass": root_name or "N",
-                        "is_slash": False,
-                        "base_chord": raw_chord,
-                    }
-                )
-
-        # 6. 時間平滑化ポストプロセッシング (1拍のみの孤立ノイズ除去)
-        if len(beat_chord_info) >= 3:
-            for i in range(1, len(beat_chord_info) - 1):
-                prev_c = beat_chord_info[i - 1]["chord"]
-                next_c = beat_chord_info[i + 1]["chord"]
-                curr_c = beat_chord_info[i]["chord"]
-                if prev_c == next_c and curr_c != prev_c:
-                    beat_chord_info[i] = dict(beat_chord_info[i - 1])
+        # 6. 1拍だけ違うコードを前後にそろえてから、オンコード（分数コード）を合成
+        for i in range(1, len(beat_chord_info) - 1):
+            if beat_chord_info[i - 1]["chord"] == beat_chord_info[i + 1]["chord"]:
+                beat_chord_info[i] = dict(beat_chord_info[i - 1])
+        add_slash_basses(
+            beat_chord_info, beat_bass_pitches, beat_times, shared_downbeats(params)
+        )
 
         # 7. 連続区間の圧縮 (0.0秒から末尾まで完全カバレッジ)
         chords_sequence: list[dict[str, Any]] = []
