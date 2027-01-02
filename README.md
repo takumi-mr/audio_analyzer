@@ -62,7 +62,7 @@ audio_analyzer/
 ├── effect/                   # ジャンル変換 (DSP、合成音源、プリセット)
 ├── model/                    # AudioSignal と、学習済みモデルの読み込み・推論 (btc, skey, scnet, songformer)
 ├── reader/ / writer/         # 音声の読み込み / JSON出力
-├── frontend/                 # Web UI (React + TypeScript + Vite)。立体音響エンジンは src/audio/
+├── frontend/                 # Web UI (React + TypeScript + Vite + Tailwind CSS)。立体音響エンジンは src/audio/
 ├── benchmarks/               # ベンチマークの正解データと音源生成スクリプト
 ├── tests/                    # 単体テスト
 ├── requirements.txt          # 依存ライブラリ

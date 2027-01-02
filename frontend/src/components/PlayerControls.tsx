@@ -1,5 +1,9 @@
 import { player, usePlayer } from '../audio/player.ts'
 import { formatTime } from '../timeline.ts'
+import { RoundButton, SeekBar } from './controls.tsx'
+import { Panel } from './layout.tsx'
+
+const TIME = 'text-[0.9rem] text-muted tabular-nums'
 
 /** 再生ボタンとシークバー。位置は原曲の時間で扱い、時刻の表示だけ実際の再生時間にする */
 export function PlayerControls() {
@@ -9,17 +13,15 @@ export function PlayerControls() {
   const currentText = usePlayer((s) => formatTime(s.renderTime))
   const totalText = usePlayer((s) => formatTime(s.renderDuration))
   return (
-    <div className="player-controls">
-      <div className="player-row">
-        <div className="btn-group">
-          <button
-            type="button"
+    <Panel className="px-8 py-6">
+      <div className="flex items-center justify-between gap-6">
+        <div className="flex items-center gap-4">
+          <RoundButton
             id="btn-play-pause"
-            className="control-btn"
             title="再生/一時停止"
             onClick={() => (paused ? player.play() : player.pause())}
           >
-            <svg viewBox="0 0 24 24">
+            <svg viewBox="0 0 24 24" className="size-5 fill-current stroke-current">
               {paused ? (
                 <polygon points="5 3 19 12 5 21 5 3" />
               ) : (
@@ -29,27 +31,24 @@ export function PlayerControls() {
                 </>
               )}
             </svg>
-          </button>
-          <span id="current-time" className="time-display">
+          </RoundButton>
+          <span id="current-time" className={TIME}>
             {currentText}
           </span>
         </div>
-        <div className="seek-container">
-          <input
-            type="range"
-            id="seekbar"
-            aria-label="再生位置"
-            min={0}
-            max={duration}
-            step="any"
-            value={time}
-            onChange={(e) => player.seek(Number(e.target.value))}
-          />
-        </div>
-        <span id="total-time" className="time-display">
+        <SeekBar
+          id="seekbar"
+          aria-label="再生位置"
+          min={0}
+          max={duration}
+          step="any"
+          value={time}
+          onChange={(e) => player.seek(Number(e.target.value))}
+        />
+        <span id="total-time" className={TIME}>
           {totalText}
         </span>
       </div>
-    </div>
+    </Panel>
   )
 }

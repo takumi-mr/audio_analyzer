@@ -7,6 +7,7 @@ import { ChordTimeline } from './ChordTimeline.tsx'
 import { ChorusMethodPanel } from './ChorusMethodPanel.tsx'
 import { ChoiceButton } from './controls.tsx'
 import { GenrePanel } from './GenrePanel.tsx'
+import { Heading, Note, PanelHead } from './layout.tsx'
 import { PlayerControls } from './PlayerControls.tsx'
 import { RemixPanel } from './RemixPanel.tsx'
 import { SpatialPanel } from './SpatialPanel.tsx'
@@ -35,18 +36,16 @@ export function Dashboard({ result, methods, hidden, onNewAnalysis }: Props) {
   const currentKey = keySegments[keyIndex]?.key || result.estimated_key || 'Unknown'
 
   return (
-    <div id="dashboard" style={hidden ? { display: 'none' } : undefined}>
-      <div className="panel-head">
+    <div id="dashboard" className={hidden ? 'hidden' : 'flex animate-fade-in flex-col gap-8'}>
+      <PanelHead>
         <div>
-          <h2 id="track-name">{result.filename}</h2>
-          <div id="track-methods" className="panel-note">
-            {methods}
-          </div>
+          <Heading id="track-name">{result.filename}</Heading>
+          <Note id="track-methods">{methods}</Note>
         </div>
         <ChoiceButton id="new-analysis" onClick={onNewAnalysis}>
           別の曲・別の方式で解析
         </ChoiceButton>
-      </div>
+      </PanelHead>
 
       <SummaryCards
         result={result}

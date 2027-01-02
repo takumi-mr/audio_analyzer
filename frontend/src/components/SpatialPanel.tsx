@@ -7,6 +7,7 @@ import { formatPercent } from '../timeline.ts'
 import type { StemName } from '../types.ts'
 import { ChoiceButton, Slider, StatusLine } from './controls.tsx'
 import type { Status } from './controls.tsx'
+import { ButtonRow, Heading, Note, Panel, PanelHead } from './layout.tsx'
 import { SpatialMap } from './SpatialMap.tsx'
 
 function StemRow({ name }: { name: StemName }) {
@@ -14,19 +15,24 @@ function StemRow({ name }: { name: StemName }) {
   const label = usePlayer((s) => stemLabel(name, s.stemNames))
   const place = (change: Partial<Placement>) => player.placeStem(name, change)
   return (
-    <div className="stem-row">
-      <div className="stem-name">
-        <span className="stem-dot" style={{ background: STEMS[name].color }} />
+    <div className="grid grid-cols-[6.5rem_auto_minmax(0,1fr)] items-center gap-x-[0.8rem] gap-y-[0.4rem] border-b border-line py-[0.6rem] narrow:grid-cols-[1fr_auto]">
+      <div className="flex items-center gap-2 text-[0.9rem]">
+        <span
+          className="size-2.5 shrink-0 rounded-full"
+          style={{ background: STEMS[name].color }}
+        />
         {label}
       </div>
-      <div className="stem-buttons">
+      <div className="flex gap-[0.3rem]">
         <ChoiceButton
+          size="sm"
           active={stem.muted}
           onClick={() => player.updateStem(name, { muted: !stem.muted })}
         >
           ミュート
         </ChoiceButton>
         <ChoiceButton
+          size="sm"
           active={stem.solo}
           onClick={() => player.updateStem(name, { solo: !stem.solo })}
         >
@@ -34,6 +40,7 @@ function StemRow({ name }: { name: StemName }) {
         </ChoiceButton>
       </div>
       <Slider
+        className="narrow:col-span-full"
         label="音量"
         min={0}
         max={1.5}
@@ -42,7 +49,7 @@ function StemRow({ name }: { name: StemName }) {
         display={formatPercent(stem.volume)}
         onChange={(volume) => player.updateStem(name, { volume })}
       />
-      <div className="stem-position">
+      <div className="col-span-full flex flex-wrap gap-x-[1.2rem] gap-y-[0.3rem] group-data-bypassed:opacity-35 [&_input]:w-[110px]">
         <Slider
           label="角度"
           min={-180}
@@ -100,12 +107,12 @@ export function SpatialPanel({ exportName }: { exportName: string }) {
   }
 
   return (
-    <section className="studio-panel">
-      <div className="panel-head">
-        <h2>
-          立体音響 <span className="panel-note">ヘッドホン推奨</span>
-        </h2>
-        <div className="btn-row">
+    <Panel className="p-6">
+      <PanelHead>
+        <Heading>
+          立体音響 <span className="text-[0.8rem] leading-[1.6] text-muted">ヘッドホン推奨</span>
+        </Heading>
+        <ButtonRow>
           <ChoiceButton
             id="spatial-toggle"
             active={enabled}
@@ -116,9 +123,9 @@ export function SpatialPanel({ exportName }: { exportName: string }) {
           <ChoiceButton id="export-wav" disabled={exporting} onClick={exportWav}>
             この音をWAVで保存
           </ChoiceButton>
-        </div>
-      </div>
-      <div id="scene-buttons" className="btn-row">
+        </ButtonRow>
+      </PanelHead>
+      <ButtonRow id="scene-buttons">
         {Object.entries(SCENES).map(([id, { label }]) => (
           <ChoiceButton
             key={id}
@@ -128,10 +135,10 @@ export function SpatialPanel({ exportName }: { exportName: string }) {
             {label}
           </ChoiceButton>
         ))}
-      </div>
-      <div className="btn-row room-row">
-        <span className="panel-note">残響:</span>
-        <span id="room-buttons" className="btn-row">
+      </ButtonRow>
+      <ButtonRow className="mt-[0.8rem]">
+        <Note>残響:</Note>
+        <ButtonRow id="room-buttons">
           {Object.entries(ROOMS).map(([id, { label }]) => (
             <ChoiceButton
               key={id}
@@ -141,7 +148,7 @@ export function SpatialPanel({ exportName }: { exportName: string }) {
               {label}
             </ChoiceButton>
           ))}
-        </span>
+        </ButtonRow>
         <Slider
           id="orbit-speed"
           label="回転"
@@ -152,19 +159,22 @@ export function SpatialPanel({ exportName }: { exportName: string }) {
           display={orbit ? `${orbit}°/秒` : '停止'}
           onChange={(value) => player.setOrbit(value)}
         />
-      </div>
-      <div className={enabled ? 'spatial-body' : 'spatial-body bypassed'}>
+      </ButtonRow>
+      <div
+        className="group mt-[1.2rem] grid grid-cols-[320px_minmax(0,1fr)] gap-6 narrow:grid-cols-1"
+        data-bypassed={enabled ? undefined : true}
+      >
         <div>
           <SpatialMap />
-          <p className="panel-note map-note">上から見た図。点をドラッグして配置</p>
+          <Note className="text-center">上から見た図。点をドラッグして配置</Note>
         </div>
-        <div>
+        <div id="stem-rows">
           {stemNames.map((name) => (
             <StemRow key={name} name={name} />
           ))}
         </div>
       </div>
       <StatusLine id="spatial-status" status={status} />
-    </section>
+    </Panel>
   )
 }
