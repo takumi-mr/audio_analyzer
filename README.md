@@ -53,6 +53,8 @@ audio_analyzer/
 │   ├── AudioAnalyzer.py      # 読み込み → フィルター → 解析 → 出力 の制御
 │   ├── btc_ensemble.py       # BTC を条件を変えて動かし、結果を平均 (コード推定用)
 │   ├── bass_notes.py         # 拍ごとのベース音の推定 (分数コードの判定用)
+│   ├── hpss.py               # 打楽器成分と調波成分の分離 (並列計算)
+│   ├── parallel.py           # 互いに依存しない計算を同時に実行する補助関数
 │   ├── key_segments.py       # 転調の位置を求める補助関数
 │   ├── beat_grid.py          # 解析どうしで共有する拍・小節頭の補助関数
 │   ├── filter/               # 前処理 (音源分離、簡易ステム分割、帯域分割、コンプレッサー、ステム保存)
@@ -211,8 +213,8 @@ python server.py
 - **URL**: [http://127.0.0.1:8000](http://127.0.0.1:8000)
 
 ### 3. 操作方法
-1. **方式を選ぶ**: コード認識 (ハイブリッド / ルールベース) と、ステム分離 (Demucs / 高速・簡易) を選びます。「高速・簡易」では歌が伴奏と分離されません。
-2. **音声ファイルを選ぶ**: アップロードエリアから WAV, MP3, FLAC, OGG, M4A を選ぶと、解析が始まります。
+1. **方式を選ぶ**: ステム分離・コード・拍・キーの方式を選びます。そのままでも解析できます。ステム分離の「高速・簡易」では歌が伴奏と分離されません。
+2. **音声ファイルを選ぶ**: アップロードエリアから WAV, MP3, FLAC, OGG, M4A を選ぶと、解析が始まります。進み具合はバーで表示します。約5分の曲で1分弱が目安です (RTX 3070)。CPU だけの環境では、音源分離などにさらに時間がかかります。
 3. **再生する**: 再生位置に合わせてコードやサビの表示が切り替わります。シークバーやコードカードのクリックで、その位置へ移動できます。
 
 アップロードした曲とステムは `temp_uploads/` に保存し、**次のサーバー起動時にフォルダごと削除**します。
@@ -222,12 +224,13 @@ python server.py
 | メソッド | パス | 内容 |
 | :--- | :--- | :--- |
 | POST | `/api/analyze` | 曲 (`file`) をアップロードして解析し、結果と `track_id`、ステムのURLを返す |
+| GET | `/api/progress/{job_id}` | 解析中の工程と進み具合 (`{"label": "コードを推定中", "fraction": 0.3}`)。終わった解析は 404 |
 | GET | `/api/genres` | 変換できるジャンルの一覧 |
 | POST | `/api/tracks/{track_id}/remix` | 解析済みの曲を変換する。本文: `{"genre": "lofi", "intensity": 0.8}` |
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。進み具合を知りたいときは、英数字とハイフンの `job_id` (64文字まで) を呼び出し側で決めて渡します。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 

@@ -4,6 +4,7 @@ from typing import Any
 import librosa
 import numpy as np
 
+from analyzer.hpss import hpss
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from model.AudioSignal import AudioSignal
 
@@ -146,6 +147,7 @@ class GenreClassificationStrategy(IAnalysisStrategy):
     @classmethod
     def _load_ast(cls) -> tuple[Any, Any]:
         if cls._model_cache is None:
+            import torch
             from transformers import (
                 ASTFeatureExtractor,
                 ASTForAudioClassification,
@@ -153,8 +155,9 @@ class GenreClassificationStrategy(IAnalysisStrategy):
 
             print(f"[Strategy: Genre] モデル '{AST_MODEL_ID}' をロード中...")
             extractor = ASTFeatureExtractor.from_pretrained(AST_MODEL_ID)
-            model = ASTForAudioClassification.from_pretrained(AST_MODEL_ID)
-            cls._model_cache = (extractor, model.eval())
+            model: Any = ASTForAudioClassification.from_pretrained(AST_MODEL_ID)
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            cls._model_cache = (extractor, model.eval().to(device))
         return cls._model_cache
 
     def _score_with_ast(
@@ -175,7 +178,9 @@ class GenreClassificationStrategy(IAnalysisStrategy):
             for i in range(0, len(spans), 4):
                 clips = [audio[int(s * sr) : int(e * sr)] for s, e in spans[i : i + 4]]
                 inputs = extractor(clips, sampling_rate=sr, return_tensors="pt")
-                outputs.append(torch.sigmoid(model(**inputs).logits).numpy())
+                if str(getattr(model, "device", "cpu")) != "cpu":
+                    inputs = inputs.to(model.device)
+                outputs.append(torch.sigmoid(model(**inputs).logits).cpu().numpy())
         probs = np.concatenate(outputs)
 
         index = {label: i for i, label in model.config.id2label.items()}
@@ -217,7 +222,7 @@ class GenreClassificationStrategy(IAnalysisStrategy):
         tempo = float(params.get("tempo_bpm") or 0) or self._detect_bpm(y, sr)
 
         spec = np.abs(librosa.stft(y))
-        harmonic, percussive = librosa.decompose.hpss(spec)
+        harmonic, percussive = hpss(spec)
         power = spec**2
         total = power.sum(axis=0)
         frames = {

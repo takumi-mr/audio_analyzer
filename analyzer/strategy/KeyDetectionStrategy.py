@@ -1,4 +1,5 @@
 import itertools
+from functools import partial
 from typing import Any
 
 import librosa
@@ -6,6 +7,7 @@ import numpy as np
 
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.key_segments import HOP_SEC, WINDOW_SEC, refine_boundary, track_keys
+from analyzer.parallel import run_parallel
 from model.AudioSignal import AudioSignal
 
 # 終止形の加点の重み。加点の合計をコードの変わり目の数で割ってから掛ける
@@ -334,16 +336,38 @@ class KeyDetectionStrategy(IAnalysisStrategy):
         # 2. ピッチズレ（チューニング）の推定と補正
         tuning = float(librosa.estimate_tuning(y=y_full, sr=sr))
 
-        # 3. 2階層クロマ抽出 (Bass Chroma & Treble/Full Chroma)
-        # (a) 低音クロマ (Bass Chroma: C1〜B3 / 約32Hz〜250Hz の基底帯域)
-        target_bass_data = y_bass if y_bass is not None else y_full
-        chroma_bass = librosa.feature.chroma_cqt(
-            y=target_bass_data,
-            sr=sr,
-            tuning=tuning,
-            fmin=float(librosa.note_to_hz("C1")),
-            n_octaves=3,
+        # 3. 2階層クロマ抽出 (Bass Chroma & Treble/Full Chroma)。5通りを同時に計算する
+        cqt, cens = librosa.feature.chroma_cqt, librosa.feature.chroma_cens
+        full = {"y": y_full, "sr": sr, "tuning": tuning}
+        low = {
+            **full,
+            "y": y_bass if y_bass is not None else y_full,
+            "fmin": float(librosa.note_to_hz("C1")),
+            "n_octaves": 3,
+        }
+        high = {
+            **full,
+            "y": y_treble if y_treble is not None else y_full,
+            "fmin": float(librosa.note_to_hz("C3")),
+            "n_octaves": 5,
+        }
+        (
+            chroma_bass,
+            chroma_cqt_tr,
+            chroma_cens_tr,
+            chroma_full_cqt,
+            chroma_full_cens,
+        ) = run_parallel(
+            [
+                partial(cqt, **low),
+                partial(cqt, **high),
+                partial(cens, **high),
+                partial(cqt, **full),
+                partial(cens, **full),
+            ]
         )
+
+        # (a) 低音クロマ (Bass Chroma: C1〜B3 / 約32Hz〜250Hz の基底帯域)
         mean_bass = np.mean(chroma_bass, axis=1)
         bass_sum = float(np.sum(mean_bass))
         if bass_sum > 0:
@@ -352,29 +376,12 @@ class KeyDetectionStrategy(IAnalysisStrategy):
             norm_bass = np.ones(12) / 12.0
 
         # (b) 中高音クロマ (Treble Chroma: C3以上でコードの3度音・テンションを鮮明に抽出)
-        target_treble_data = y_treble if y_treble is not None else y_full
-        chroma_cqt_tr = librosa.feature.chroma_cqt(
-            y=target_treble_data,
-            sr=sr,
-            tuning=tuning,
-            fmin=float(librosa.note_to_hz("C3")),
-            n_octaves=5,
-        )
-        chroma_cens_tr = librosa.feature.chroma_cens(
-            y=target_treble_data,
-            sr=sr,
-            tuning=tuning,
-            fmin=float(librosa.note_to_hz("C3")),
-            n_octaves=5,
-        )
         mean_treble = 0.5 * np.mean(chroma_cqt_tr, axis=1) + 0.5 * np.mean(
             chroma_cens_tr, axis=1
         )
         norm_treble = mean_treble - np.mean(mean_treble)
 
         # (c) 全体クロマ (Full Chroma)
-        chroma_full_cqt = librosa.feature.chroma_cqt(y=y_full, sr=sr, tuning=tuning)
-        chroma_full_cens = librosa.feature.chroma_cens(y=y_full, sr=sr, tuning=tuning)
         mean_full = 0.5 * np.mean(chroma_full_cqt, axis=1) + 0.5 * np.mean(
             chroma_full_cens, axis=1
         )

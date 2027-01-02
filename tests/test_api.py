@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from model.AudioSignal import AudioSignal
 
 # テストターゲット
-from server import app
+from server import AnalysisProgress, app
 
 
 class TestAPI(unittest.TestCase):
@@ -32,7 +32,10 @@ class TestAPI(unittest.TestCase):
 
         # separator.apply のモック戻り値
         # target_vocal / target_drums などのキーマッピングをして返す
+        seen = []
+
         def fake_apply(signals):
+            seen.append(self.client.get("/api/progress/job-1").json())
             res = dict(signals)
             res["target_vocal"] = dummy_signal
             res["target_drums"] = dummy_signal
@@ -46,7 +49,7 @@ class TestAPI(unittest.TestCase):
         dummy_file_content = b"RIFF....WAVEfmt ...."
 
         response = self.client.post(
-            "/api/analyze",
+            "/api/analyze?job_id=job-1",
             files={"file": ("test.wav", dummy_file_content, "audio/wav")},
         )
 
@@ -65,6 +68,22 @@ class TestAPI(unittest.TestCase):
         self.assertIn("chorus_sections_repeat", result)
         self.assertIn("audio_url", result)
         self.assertEqual(result["filename"], "test.wav")
+
+        # 解析中だけ進み具合を返す
+        self.assertEqual(seen[0]["label"], "音源を分離中")
+        self.assertTrue(0 < seen[0]["fraction"] < 0.1)
+        self.assertEqual(self.client.get("/api/progress/job-1").status_code, 404)
+
+    def test_progress_uses_weights(self):
+        progress = AnalysisProgress()
+        first, second, unknown = object(), object(), object()
+        progress.plan([(first, "A", 1), (second, "B", 3)])
+        progress.start(first)
+        self.assertEqual((progress.label, progress.fraction), ("A", 0.0))
+        progress.start(second)
+        progress.advance(0.5)
+        progress.start(unknown)  # 表示しない工程では変わらない
+        self.assertEqual((progress.label, progress.fraction), ("B", 0.625))
 
     def test_unsupported_format(self):
         response = self.client.post(

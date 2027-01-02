@@ -1,9 +1,11 @@
 import os
+from functools import partial
 
 import numpy as np
 import soundfile as sf
 
 from analyzer.filter.IAudioFilter import IAudioFilter
+from analyzer.parallel import run_parallel
 from model.AudioSignal import AudioSignal
 
 # シグナル辞書のキー接尾辞 -> 書き出すステム名
@@ -40,8 +42,12 @@ def write_stems(stems: dict[str, np.ndarray], sample_rate: int, out_dir: str) ->
         (float(np.max(np.abs(s), initial=0.0)) for s in stems.values()), default=0.0
     )
     scale = 0.99 / peak if peak > 0.99 else 1.0
-    for name, stem in stems.items():
-        sf.write(os.path.join(out_dir, f"{name}.flac"), (stem * scale).T, sample_rate)
+
+    def write(name: str) -> None:
+        path = os.path.join(out_dir, f"{name}.flac")
+        sf.write(path, (stems[name] * scale).T, sample_rate)
+
+    run_parallel(partial(write, name) for name in stems)
 
 
 class StemExportFilter(IAudioFilter):
