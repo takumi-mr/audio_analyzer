@@ -1,21 +1,32 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { player, usePlayer } from '../audio/player.ts'
-import { ROOMS, SCENES } from '../audio/scenes.ts'
+import { MAX_DISTANCE, MAX_HEIGHT, MIN_DISTANCE, ROOMS, SCENES } from '../audio/scenes.ts'
 import type { Placement, RoomId, SceneId } from '../audio/scenes.ts'
+import { formatAngle, formatHeight } from '../spatialView.ts'
 import { stemLabel, STEMS } from '../stems.ts'
 import { formatPercent } from '../timeline.ts'
 import type { StemName } from '../types.ts'
 import { ChoiceButton, Slider, StatusLine } from './controls.tsx'
 import type { Status } from './controls.tsx'
 import { ButtonRow, Heading, Note, Panel, PanelHead } from './layout.tsx'
-import { SpatialMap } from './SpatialMap.tsx'
+import { SpatialViews } from './SpatialViews.tsx'
 
-function StemRow({ name }: { name: StemName }) {
+interface StemRowProps {
+  name: StemName
+  /** カーソルが乗った・外れたとき。図の中の同じ音源を目立たせる */
+  onFocus: (name: StemName | null) => void
+}
+
+function StemRow({ name, onFocus }: StemRowProps) {
   const stem = usePlayer((s) => s.settings.stems[name])
   const label = usePlayer((s) => stemLabel(name, s.stemNames))
   const place = (change: Partial<Placement>) => player.placeStem(name, change)
   return (
-    <div className="grid grid-cols-[6.5rem_auto_minmax(0,1fr)] items-center gap-x-[0.8rem] gap-y-[0.4rem] border-b border-line py-[0.6rem] narrow:grid-cols-[1fr_auto]">
+    <div
+      className="grid grid-cols-[6.5rem_auto_minmax(0,1fr)] items-center gap-x-[0.8rem] gap-y-[0.4rem] border-b border-line py-[0.6rem] narrow:grid-cols-[1fr_auto]"
+      onPointerEnter={() => onFocus(name)}
+      onPointerLeave={() => onFocus(null)}
+    >
       <div className="flex items-center gap-2 text-[0.9rem]">
         <span
           className="size-2.5 shrink-0 rounded-full"
@@ -49,29 +60,29 @@ function StemRow({ name }: { name: StemName }) {
         display={formatPercent(stem.volume)}
         onChange={(volume) => player.updateStem(name, { volume })}
       />
-      <div className="col-span-full flex flex-wrap gap-x-[1.2rem] gap-y-[0.3rem] group-data-bypassed:opacity-35 [&_input]:w-[110px]">
+      <div className="col-span-full grid grid-cols-3 gap-x-4 gap-y-[0.3rem] group-data-bypassed:opacity-35 narrow:grid-cols-1 [&_input]:flex-1">
         <Slider
           label="角度"
           min={-180}
           max={180}
           step={1}
           value={stem.angle}
-          display={`${Math.round(stem.angle)}°`}
+          display={formatAngle(stem.angle)}
           onChange={(angle) => place({ angle })}
         />
         <Slider
           label="高さ"
-          min={-60}
-          max={60}
+          min={-MAX_HEIGHT}
+          max={MAX_HEIGHT}
           step={1}
           value={stem.height}
-          display={`${stem.height}°`}
+          display={formatHeight(stem.height)}
           onChange={(height) => place({ height })}
         />
         <Slider
           label="距離"
-          min={0.5}
-          max={4}
+          min={MIN_DISTANCE}
+          max={MAX_DISTANCE}
           step={0.1}
           value={stem.distance}
           display={`${stem.distance.toFixed(1)}m`}
@@ -86,6 +97,7 @@ function StemRow({ name }: { name: StemName }) {
 export function SpatialPanel({ exportName }: { exportName: string }) {
   const stemNames = usePlayer((s) => s.stemNames)
   const { enabled, scene, room, orbit } = usePlayer((s) => s.settings)
+  const focusRef = useRef<StemName | null>(null)
   const [exporting, setExporting] = useState(false)
   const [status, setStatus] = useState<Status>({ message: '' })
 
@@ -160,17 +172,17 @@ export function SpatialPanel({ exportName }: { exportName: string }) {
           onChange={(value) => player.setOrbit(value)}
         />
       </ButtonRow>
-      <div
-        className="group mt-[1.2rem] grid grid-cols-[320px_minmax(0,1fr)] gap-6 narrow:grid-cols-1"
-        data-bypassed={enabled ? undefined : true}
-      >
-        <div>
-          <SpatialMap />
-          <Note className="text-center">上から見た図。点をドラッグして配置</Note>
-        </div>
-        <div id="stem-rows">
+      <div className="group mt-[1.2rem]" data-bypassed={enabled ? undefined : true}>
+        <SpatialViews focusRef={focusRef} />
+        <div id="stem-rows" className="mt-4 grid gap-x-8 lg:grid-cols-2">
           {stemNames.map((name) => (
-            <StemRow key={name} name={name} />
+            <StemRow
+              key={name}
+              name={name}
+              onFocus={(target) => {
+                focusRef.current = target
+              }}
+            />
           ))}
         </div>
       </div>

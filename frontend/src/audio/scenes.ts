@@ -19,6 +19,11 @@ export const ROOMS = {
 } satisfies Record<string, Room>
 export type RoomId = keyof typeof ROOMS
 
+/** 手で配置できる範囲。高さは上下とも同じ */
+export const MAX_HEIGHT = 60
+export const MIN_DISTANCE = 0.5
+export const MAX_DISTANCE = 4
+
 export interface Placement {
   angle: number
   height: number
@@ -156,20 +161,27 @@ export function currentAngle(settings: SpatialSettings, name: StemName, songTime
   return stem.angle + (stem.orbits ? settings.orbit * songTime : 0)
 }
 
-/** Web Audio の座標系 (x=右, y=上, -z=正面) での位置。ch は 0=左, 1=右 */
-export function stemPosition(
-  settings: SpatialSettings,
-  name: StemName,
-  ch: number,
-  songTime: number,
-): [number, number, number] {
-  const { width, height, distance } = settings.stems[name]
-  const spread = ((ch ? 1 : -1) * width) / 2
-  const azimuth = ((currentAngle(settings, name, songTime) + spread) * Math.PI) / 180
+/** Web Audio の座標系 (x=右, y=上, -z=正面) での位置 */
+export type Vec3 = [number, number, number]
+
+export function toPosition(angle: number, height: number, distance: number): Vec3 {
+  const azimuth = (angle * Math.PI) / 180
   const elevation = (height * Math.PI) / 180
   return [
     distance * Math.sin(azimuth) * Math.cos(elevation),
     distance * Math.sin(elevation),
     -distance * Math.cos(azimuth) * Math.cos(elevation),
   ]
+}
+
+/** ステムの片側のチャンネルの位置。ch は 0=左, 1=右 */
+export function stemPosition(
+  settings: SpatialSettings,
+  name: StemName,
+  ch: number,
+  songTime: number,
+): Vec3 {
+  const { width, height, distance } = settings.stems[name]
+  const spread = ((ch ? 1 : -1) * width) / 2
+  return toPosition(currentAngle(settings, name, songTime) + spread, height, distance)
 }
