@@ -1,6 +1,6 @@
 import type { StemName, StemUrls } from '../types.ts'
 import { encodeWav } from './encodeWav.ts'
-import { createSettings, ROOMS } from './scenes.ts'
+import { createSettings, ROOMS, toggleOrbit } from './scenes.ts'
 import type { Placement, SceneId, SpatialSettings, StemSettings } from './scenes.ts'
 import { StemGraph } from './StemGraph.ts'
 
@@ -242,6 +242,11 @@ export class SpatialPlayer {
       }
     }
     this.updateSettings({ scene: null, orbit, stems })
+  }
+
+  /** ステムごとに回す・止めるを切り替える。シーンの選択は外れる */
+  toggleOrbit(name: StemName) {
+    this.updateSettings(toggleOrbit(this.settings, name, this.renderTime))
   }
 
   /** 音量・ミュート・ソロを保ったまま配置だけ切り替える */

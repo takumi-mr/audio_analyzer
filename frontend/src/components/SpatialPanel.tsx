@@ -49,6 +49,9 @@ function StemRow({ name, onFocus }: StemRowProps) {
         >
           ソロ
         </ChoiceButton>
+        <ChoiceButton size="sm" active={stem.orbits} onClick={() => player.toggleOrbit(name)}>
+          回転
+        </ChoiceButton>
       </div>
       <Slider
         className="narrow:col-span-full"

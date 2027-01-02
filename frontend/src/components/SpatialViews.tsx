@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent, RefObject } from 'react'
 import { player } from '../audio/player.ts'
-import { currentAngle, MAX_DISTANCE, toPosition } from '../audio/scenes.ts'
+import { currentAngle, MAX_DISTANCE, toPosition, wrapAngle } from '../audio/scenes.ts'
 import type { Vec3 } from '../audio/scenes.ts'
 import {
   dragTo,
@@ -11,7 +11,6 @@ import {
   project,
   toViewLength,
   unproject,
-  wrapAngle,
 } from '../spatialView.ts'
 import type { Camera, DragMode, Obstacle, Projected } from '../spatialView.ts'
 import { stemLabel, STEMS } from '../stems.ts'

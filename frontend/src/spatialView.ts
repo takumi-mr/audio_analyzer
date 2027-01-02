@@ -1,4 +1,4 @@
-import { MAX_DISTANCE, MAX_HEIGHT, MIN_DISTANCE } from './audio/scenes.ts'
+import { MAX_DISTANCE, MAX_HEIGHT, MIN_DISTANCE, wrapAngle } from './audio/scenes.ts'
 import type { Placement, Vec3 } from './audio/scenes.ts'
 
 // 配置図の計算。どの図も、視点の向きだけが違う平行投影で描く
@@ -95,9 +95,6 @@ export function dragTo(
   if (mode === 'sphere') return moved
   return { ...moved, distance: toDistance(Math.hypot(right, up, back)) }
 }
-
-/** 回転で増え続ける角度を -180〜180 に直す */
-export const wrapAngle = (angle: number) => angle - 360 * Math.round(angle / 360)
 
 export function formatAngle(angle: number) {
   const degrees = Math.round(wrapAngle(angle))

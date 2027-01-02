@@ -161,6 +161,31 @@ export function currentAngle(settings: SpatialSettings, name: StemName, songTime
   return stem.angle + (stem.orbits ? settings.orbit * songTime : 0)
 }
 
+/** 回転で増え続ける角度を -180〜180 に直す */
+export const wrapAngle = (angle: number) => angle - 360 * Math.round(angle / 360)
+
+/**
+ * ステムを回転の対象にする・外す。今聴こえている向きのまま切り替える。
+ * 回転が止まっているときに対象にしたら、「8D 回転」と同じ速さで回し始める。
+ */
+export function toggleOrbit(
+  settings: SpatialSettings,
+  name: StemName,
+  songTime: number,
+): SpatialSettings {
+  const stem = settings.stems[name]
+  const orbits = !stem.orbits
+  const orbit = orbits ? settings.orbit || SCENES.orbit.orbit : settings.orbit
+  const now = currentAngle(settings, name, songTime)
+  const angle = wrapAngle(orbits ? now - orbit * songTime : now)
+  return {
+    ...settings,
+    scene: null,
+    orbit,
+    stems: { ...settings.stems, [name]: { ...stem, orbits, angle } },
+  }
+}
+
 /** Web Audio の座標系 (x=右, y=上, -z=正面) での位置 */
 export type Vec3 = [number, number, number]
 
