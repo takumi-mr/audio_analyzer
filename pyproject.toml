@@ -30,6 +30,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # 外部モデルの移植コードに対するルール緩和
 "model/btc/**" = ["RUF059", "F841", "B905"]
+"model/scnet/{scnet,separation}.py" = ["E", "W", "F", "I", "UP", "B", "RUF"]
 "model/skey/{chromanet,convnext,hcqt}.py" = ["E", "W", "F", "I", "UP", "B", "RUF"]
 # テストコードに対するルール緩和
 "tests/**" = ["B011", "RUF012"]

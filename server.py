@@ -269,7 +269,7 @@ def analyze_audio(
     chord_engine: str | None = "hybrid",
     separation: Literal["demucs", "fast"] = "demucs",
     separation_model: Literal[
-        "htdemucs", "htdemucs_ft", "htdemucs_6s"
+        "htdemucs", "htdemucs_ft", "htdemucs_6s", "scnet_xl"
     ] = DEFAULT_SEPARATION_MODEL,
     beat_engine: Literal["librosa", "beat_this"] = "beat_this",
     key_engine: Literal["rules", "skey"] = "rules",
@@ -349,7 +349,9 @@ def analyze_audio(
         genre = GenreClassificationStrategy()
         strategies: list[IAnalysisStrategy] = [beat, chord, key, chorus, genre]
 
-        separation_weight = 30 if separation_model == "htdemucs_ft" else 10
+        separation_weight = {"htdemucs_ft": 30, "scnet_xl": 24}.get(
+            separation_model, 10
+        )
         progress.plan(
             [
                 (reader, "曲を読み込み中", 1),
