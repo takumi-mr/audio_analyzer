@@ -34,6 +34,16 @@ class TestCLI(unittest.TestCase):
             used = analyzer.return_value.process_multi.call_args.args[1]
             self.assertEqual([type(s).__name__ for s in used], expected)
 
+    def test_separation_model_is_passed_to_filter(self):
+        for args, expected in (
+            ([], "htdemucs"),
+            (["--separation-model", "htdemucs_6s"], "htdemucs_6s"),
+        ):
+            with patch("main.AudioAnalyzer") as analyzer:
+                main(["-i", self.input_path, "-s", "genre", *args])
+            filters = analyzer.call_args.kwargs["filters"]
+            self.assertEqual(filters[0].model_name, expected)
+
     def test_cli_parsing_and_execution_all_no_sep(self):
         # 実際に main() を呼び出して、BPM, key を一括実行できるか検証
         # AI分離は無効（--no-separation）にする

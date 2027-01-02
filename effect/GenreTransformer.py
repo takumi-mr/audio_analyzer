@@ -19,6 +19,9 @@ from effect.dsp import (
 from effect.presets import PRESETS, DrumPart, GenrePreset, NotePart
 from effect.synth import drum_sample, parse_chord, tone
 
+# 伴奏のステム。guitar と piano は6ステムの分離にだけあり、other と同じ加工をかける
+ACCOMPANIMENT_STEMS = ("guitar", "piano", "other")
+
 VELOCITY = {"X": 1.0, "x": 0.7, "o": 0.38}
 
 
@@ -289,7 +292,7 @@ class GenreTransformer:
         intensity: float,
         has_vocals: bool,
     ) -> np.ndarray:
-        fx = preset.stems.get(name)
+        fx = preset.stems.get("other" if name in ACCOMPANIMENT_STEMS else name)
         if fx is None:
             return x
         wet = x
@@ -318,7 +321,8 @@ class GenreTransformer:
     @staticmethod
     def _tuning(stems: dict[str, np.ndarray], sr: int) -> float:
         """原曲のチューニングのずれを測り、生成音のピッチを合わせる"""
-        source = stems.get("other", next(iter(stems.values())))
+        parts = [stems[k] for k in ACCOMPANIMENT_STEMS if k in stems]
+        source = np.sum(parts, axis=0) if parts else next(iter(stems.values()))
         mono = source.mean(axis=0)
         middle = len(mono) // 2
         excerpt = mono[max(0, middle - sr * 15) : middle + sr * 15]
@@ -359,7 +363,7 @@ class GenreTransformer:
 
         if preset.sidechain and intensity:
             pump = self._pump(score, preset.sidechain * intensity)
-            for name in ("bass", "other", "synth"):
+            for name in ("bass", *ACCOMPANIMENT_STEMS, "synth"):
                 if name in out:
                     out[name] = out[name] * pump
 

@@ -26,6 +26,11 @@ from analyzer.beat_grid import shared_beats
 from analyzer.filter.BandSplitterFilter import BandSplitterFilter
 from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.IAudioFilter import IAudioFilter
+from analyzer.filter.SourceSeparatorFilter import (
+    DEFAULT_SEPARATION_MODEL,
+    SEPARATION_MODELS,
+    SourceSeparatorFilter,
+)
 from analyzer.IAnalysisStrategy import IAnalysisStrategy
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import (
@@ -457,11 +462,13 @@ def analyze_folder(
     store = out / "predictions.json"
     predictions: dict[str, dict[str, Any]] = {} if args.force else load_json(store, {})
     settings = {
-        "separation": not args.no_separation,
+        "separation": None if args.no_separation else args.separation_model,
         "chord_engine": args.chord_engine,
+        "chord": "btc-ensemble",
         # 既定値が変わっても、別の重みで解析した結果を再利用しないように記録する
         "chord_bass_weight": args.chord_bass_weight,
-        "chorus": "repeat-transposed",  # 方式を変えたら名前も変え、解析し直す
+        # chord と chorus は、方式を変えたら名前も変え、解析し直す
+        "chorus": "repeat-transposed",
     }
 
     def done(name: str) -> bool:
@@ -475,9 +482,7 @@ def analyze_folder(
     reader = LibrosaAudioReader()
     filters: list[IAudioFilter] = []
     if not args.no_separation and todo:
-        from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
-
-        filters.append(SourceSeparatorFilter())
+        filters.append(SourceSeparatorFilter(model_name=args.separation_model))
     filters += [
         BandSplitterFilter(target_key="target_drums", cutoff_hz=150.0),
         CompressorFilter(target_key="target_drums_low", threshold=0.2, ratio=3.0),
@@ -580,6 +585,12 @@ def main(cli_args: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--no-separation", action="store_true", help="Demucsによる音源分離を省く"
+    )
+    parser.add_argument(
+        "--separation-model",
+        choices=SEPARATION_MODELS,
+        default=DEFAULT_SEPARATION_MODEL,
+        help="音源分離のモデル (htdemucs_ft: 4ステム・約4倍の時間, htdemucs_6s: ギターとピアノも分ける。既定: %(default)s)",
     )
     parser.add_argument(
         "--chord-engine", choices=["hybrid", "btc", "heuristic"], default="hybrid"

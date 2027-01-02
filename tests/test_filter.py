@@ -1,10 +1,13 @@
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
+import torch
 
 from analyzer.filter.BandSplitterFilter import BandSplitterFilter
 from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
+from analyzer.filter.StemExportFilter import playback_stems
 from model.AudioSignal import AudioSignal
 
 
@@ -72,6 +75,34 @@ class TestAudioFilters(unittest.TestCase):
         self.assertIn("target_drums", result)
         self.assertIn("target_vocal", result)
         self.assertEqual(len(result["target_drums"].data), len(self.data))
+
+    def _separate(self, sources: dict[str, float]) -> dict[str, AudioSignal]:
+        """各ステムが一定値になる疑似モデルで分離する"""
+        separator = SourceSeparatorFilter(model_name="dummy")
+        stems = {k: torch.full((2, 100), v) for k, v in sources.items()}
+        separator._separator = SimpleNamespace(
+            samplerate=self.sr, separate_tensor=lambda wav, sr: (wav, stems)
+        )
+        return separator.apply({"target": self.signal})
+
+    def test_six_stems_keep_full_accompaniment(self):
+        """解析用の other は伴奏全体、再生用の other はギターとピアノを除いた残り"""
+        four = {"vocals": 0.1, "drums": 0.2, "bass": 0.3, "other": 0.01}
+        result = self._separate({**four, "guitar": 0.02, "piano": 0.04})
+        np.testing.assert_allclose(result["target_other"].data, 0.07, atol=1e-6)
+        np.testing.assert_allclose(result["target_other_rest"].data, 0.01, atol=1e-6)
+
+        playback = playback_stems(result)
+        self.assertEqual(set(playback), {*four, "guitar", "piano"})
+        total = sum(s.data.mean() for s in playback.values())
+        self.assertAlmostEqual(float(total), 0.67, places=5)
+
+    def test_four_stems_are_unchanged(self):
+        result = self._separate(
+            {"vocals": 0.1, "drums": 0.2, "bass": 0.3, "other": 0.01}
+        )
+        self.assertNotIn("target_other_rest", result)
+        self.assertIs(playback_stems(result)["other"], result["target_other"])
 
 
 if __name__ == "__main__":

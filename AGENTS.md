@@ -47,6 +47,8 @@ python server.py                                      # http://127.0.0.1:8000
 
 ### シグナル辞書
 - キーは `target` と、`target_vocal` / `target_drums` / `target_bass` / `target_other` などです。Demucs の `vocals` は、ここでは **`target_vocal` (単数形)** になります。保存するステム名は `vocals` で、対応表は `analyzer/filter/StemExportFilter.py` の `STEM_KEYS` です。
+- **`target_other` は、どの分離モデルでも「伴奏全体」です。** 6ステムの `htdemucs_6s` では、ギターとピアノを足し戻しています。個別のステムは `target_guitar` / `target_piano`、それらを除いた残りは `target_other_rest` です。再生や変換に使うステムは、重複して足さないよう `playback_stems()` で取り出してください。
+- 再生できるステムを増やすときは、`STEM_KEYS`、`effect/GenreTransformer.py` の `ACCOMPANIMENT_STEMS`、`static/spatial-engine.js` の各シーン、`templates/index.html` の `STEMS` をそろえてください。
 - 解析には `AudioSignal.data` (モノラル) を、再生とエフェクトには `as_stereo()` を使います。
 - 音源分離なしや `FastStemFilter` ではボーカルなどのステムがありません。strategy は、ステムがない場合の代わりの入力を必ず用意してください。
 

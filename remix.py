@@ -4,7 +4,12 @@ import sys
 import soundfile as sf
 
 from analyzer.filter.FastStemFilter import FastStemFilter
-from analyzer.filter.StemExportFilter import STEM_KEYS
+from analyzer.filter.SourceSeparatorFilter import (
+    DEFAULT_SEPARATION_MODEL,
+    SEPARATION_MODELS,
+    SourceSeparatorFilter,
+)
+from analyzer.filter.StemExportFilter import playback_stems
 from analyzer.strategy.BeatThisStrategy import BeatThisStrategy
 from analyzer.strategy.ChordEstimationStrategy import ChordEstimationStrategy
 from analyzer.strategy.ChorusDetectionRepeatStrategy import (
@@ -38,6 +43,12 @@ def main(cli_args: list[str] | None = None) -> None:
         help="Demucsの代わりに軽量な簡易ステム分割を使う (歌は伴奏と一体のまま)",
     )
     parser.add_argument(
+        "--separation-model",
+        choices=SEPARATION_MODELS,
+        default=DEFAULT_SEPARATION_MODEL,
+        help="音源分離のモデル (htdemucs_ft: 4ステム・約4倍の時間, htdemucs_6s: ギターとピアノも分ける。既定: %(default)s)",
+    )
+    parser.add_argument(
         "--chord-engine", choices=["hybrid", "btc", "heuristic"], default="hybrid"
     )
     parser.add_argument(
@@ -55,9 +66,9 @@ def main(cli_args: list[str] | None = None) -> None:
         if args.no_separation:
             signals = FastStemFilter().apply(signals)
         else:
-            from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
-
-            signals = SourceSeparatorFilter().apply(signals)
+            signals = SourceSeparatorFilter(model_name=args.separation_model).apply(
+                signals
+            )
 
         tracker = (
             BeatThisStrategy(fallback=SimpleBeatStrategy())
@@ -73,9 +84,8 @@ def main(cli_args: list[str] | None = None) -> None:
         info.update(ChorusDetectionRepeatStrategy().analyze(signals, info))
         result = GenreTransformer().transform(
             {
-                name: signals[f"target_{key}"].as_stereo()
-                for key, name in STEM_KEYS.items()
-                if f"target_{key}" in signals
+                name: signal.as_stereo()
+                for name, signal in playback_stems(signals).items()
             },
             signals["target"].sample_rate,
             args.genre,
