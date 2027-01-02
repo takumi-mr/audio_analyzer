@@ -8,11 +8,13 @@ import torch
 
 from analyzer.filter.IAudioFilter import IAudioFilter
 from model.AudioSignal import AudioSignal
+from model.scnet.separator import ScnetSeparator
 
-SEPARATION_MODELS = ("htdemucs", "htdemucs_ft", "htdemucs_6s")
+SCNET_MODEL = "scnet_xl"
+SEPARATION_MODELS = ("htdemucs", "htdemucs_ft", "htdemucs_6s", SCNET_MODEL)
 DEFAULT_SEPARATION_MODEL = "htdemucs"
 
-# Demucs の出力名 -> シグナル辞書のキー接尾辞
+# 分離モデルの出力名 -> シグナル辞書のキー接尾辞
 _STEM_SUFFIXES = {
     "vocals": "vocal",
     "drums": "drums",
@@ -24,7 +26,7 @@ _STEM_SUFFIXES = {
 
 
 class SourceSeparatorFilter(IAudioFilter):
-    """Demucsを用いた高品質なドラム・ボーカル・ベース等の音源分離を行うフィルター
+    """Demucs または SCNet を用いた高品質なドラム・ボーカル・ベース等の音源分離を行うフィルター
 
     解析はどのモデルでも `{target}_other` を「伴奏全体」として使う。6ステムのモデル
     (`htdemucs_6s`) ではギターとピアノを足し戻してそろえ、`{target}_guitar` と
@@ -44,7 +46,7 @@ class SourceSeparatorFilter(IAudioFilter):
         self._separator: Any = None
 
     def _report(self, info: dict[str, Any]) -> None:
-        """Demucs が断片ごとに渡す情報を進み具合に直す。htdemucs_ft は4つのモデルを順に使う"""
+        """分離モデルが断片ごとに渡す情報を進み具合に直す。htdemucs_ft は4つのモデルを順に使う"""
         if self.on_progress is None or info.get("state") != "end":
             return
         done = min(info["segment_offset"] / max(info["audio_length"], 1), 1.0)
@@ -58,7 +60,7 @@ class SourceSeparatorFilter(IAudioFilter):
             return result_signals
 
         print(
-            f"[Filter: SourceSeparator] Demucs ({self.model_name}) を用いて '{self.target_key}' の音源分離を開始します..."
+            f"[Filter: SourceSeparator] {self.model_name} を用いて '{self.target_key}' の音源分離を開始します..."
         )
 
         # CUDAが利用可能か判定
@@ -70,16 +72,19 @@ class SourceSeparatorFilter(IAudioFilter):
                 f"[Filter: SourceSeparator] モデル '{self.model_name}' をロード中 (デバイス: {device})..."
             )
             # device引数を追加して明示的にGPU/CPUを指定
-            self._separator = demucs.api.Separator(
-                model=self.model_name, device=device, callback=self._report
-            )
+            if self.model_name == SCNET_MODEL:
+                self._separator = ScnetSeparator(device, self._report)
+            else:
+                self._separator = demucs.api.Separator(
+                    model=self.model_name, device=device, callback=self._report
+                )
             print("[Filter: SourceSeparator] モデルのロードが完了しました。")
 
         # 2. 入力信号を2チャンネル(ステレオ)のPyTorchテンソルに変換
         # ステレオ音源は定位を保ったまま分離し、モノラルは左右に複製する
         wav_tensor = torch.from_numpy(signal.as_stereo()).float()
 
-        # 3. Demucsで音源分離を実行
+        # 3. 音源分離を実行
         # separate_tensorは自動的に内部でリサンプリングを実行して分離処理を行います
         # 戻り値: (resampled_input_tensor, separated_sources_dict)
         _, separated = self._separator.separate_tensor(
@@ -95,14 +100,14 @@ class SourceSeparatorFilter(IAudioFilter):
 
         # 5. 各ステムを元のサンプリング周波数にリサンプリングしてAudioSignalとして格納
         target_sr = signal.sample_rate
-        demucs_sr = self._separator.samplerate
+        model_sr = self._separator.samplerate
 
         for suffix, stem in stems.items():
             output_key = f"{self.target_key}_{suffix}"
             stem_stereo = stem.numpy()
-            if demucs_sr != target_sr:
+            if model_sr != target_sr:
                 stem_stereo = librosa.resample(
-                    stem_stereo, orig_sr=demucs_sr, target_sr=target_sr
+                    stem_stereo, orig_sr=model_sr, target_sr=target_sr
                 )
             stem_stereo = stem_stereo.astype(np.float32)
 

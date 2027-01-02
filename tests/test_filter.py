@@ -1,14 +1,17 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import torch
+from torch import nn
 
 from analyzer.filter.BandSplitterFilter import BandSplitterFilter
 from analyzer.filter.CompressorFilter import CompressorFilter
 from analyzer.filter.SourceSeparatorFilter import SourceSeparatorFilter
 from analyzer.filter.StemExportFilter import playback_stems
 from model.AudioSignal import AudioSignal
+from model.scnet.separator import SOURCES, ScnetSeparator
 
 
 class TestAudioFilters(unittest.TestCase):
@@ -103,6 +106,34 @@ class TestAudioFilters(unittest.TestCase):
         )
         self.assertNotIn("target_other_rest", result)
         self.assertIs(playback_stems(result)["other"], result["target_other"])
+
+    def test_scnet_windows_rebuild_full_length(self):
+        """窓ごとに分けても、長さ・端・ステムの並びが保たれる (重みは取得しない)"""
+        gains = torch.tensor([0.4, 0.3, 0.2, 0.1])
+
+        class FakeModel(nn.Module):
+            def forward(self, x):
+                return x[:, None] * gains[None, :, None, None]
+
+        rng = np.random.default_rng(0)
+        with patch("model.scnet.separator._load_model", return_value=FakeModel()):
+            separator = SourceSeparatorFilter(model_name="scnet_xl")
+            for seconds in (0.5, 15, 23):  # 窓 (11秒) より短い曲と長い曲
+                seen: list[float] = []
+                separator.on_progress = seen.append
+                stereo = rng.uniform(-0.5, 0.5, (2, int(44100 * seconds)))
+                stereo = stereo.astype(np.float32)
+                signal = AudioSignal(stereo.mean(axis=0), 44100, seconds, stereo)
+                with patch("torch.cuda.is_available", return_value=False):
+                    result = separator.apply({"target": signal})
+                for name, gain in zip(SOURCES, gains.tolist(), strict=True):
+                    key = "vocal" if name == "vocals" else name
+                    np.testing.assert_allclose(
+                        result[f"target_{key}"].as_stereo(), stereo * gain, atol=1e-5
+                    )
+                self.assertEqual(seen, sorted(seen))
+                self.assertLessEqual(seen[-1], 1.0)
+            self.assertIsInstance(separator._separator, ScnetSeparator)
 
     def test_separation_progress_covers_all_models(self):
         seen = []

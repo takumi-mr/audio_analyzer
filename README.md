@@ -15,7 +15,7 @@
 ## 🌟 主な機能
 
 ### 1. 前処理 (音源分離・フィルター)
-- **Demucs 音源分離**: ステレオの定位を保ったまま「ボーカル」「ドラム」「ベース」「その他」の4ステムに分けます。`htdemucs_6s` を選ぶと、「その他」からギターとピアノも分けます。
+- **AI 音源分離 (Demucs / SCNet)**: ステレオの定位を保ったまま「ボーカル」「ドラム」「ベース」「その他」の4ステムに分けます。`htdemucs_6s` を選ぶと、「その他」からギターとピアノも分けます。
 - **簡易ステム分割**: Demucs を使わず、打楽器・低域・その他の3ステムに短時間で分けます。ボーカルは「その他」に含まれます。Web UI の「高速・簡易」と `remix.py --no-separation` で使います。
 - **ドラム強調**: 分離したドラムから低域を取り出し、コンプレッサーをかけます。
 
@@ -60,7 +60,7 @@ audio_analyzer/
 │   ├── filter/               # 前処理 (音源分離、簡易ステム分割、帯域分割、コンプレッサー、ステム保存)
 │   └── strategy/             # 解析アルゴリズム (1方式1クラス)
 ├── effect/                   # ジャンル変換 (DSP、合成音源、プリセット)
-├── model/                    # AudioSignal と、学習済みモデルの読み込み・推論 (btc, skey, songformer)
+├── model/                    # AudioSignal と、学習済みモデルの読み込み・推論 (btc, skey, scnet, songformer)
 ├── reader/ / writer/         # 音声の読み込み / JSON出力
 ├── templates/ / static/      # Web UI / 立体音響エンジン (Web Audio API)
 ├── benchmarks/               # ベンチマークの正解データと音源生成スクリプト
@@ -126,7 +126,7 @@ python main.py -i <入力音声ファイル> -o <出力結果JSON> -s <解析戦
 - `--genre-engine` (`auto` / `ast` / `heuristic`, デフォルト: `auto`): ジャンル推定の方式。`auto` は AST を試し、使えなければルールベースに切り替えます。
 - `-r`, `--reference`: 類似度計算用の比較対象音声ファイルのパス。
 - `--no-separation`: AI音源分離 (Demucs) をスキップして直接解析します (高速)。
-- `--separation-model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`, デフォルト: `htdemucs`): 音源分離のモデル。精度と時間の違いは「[音源分離モデルの比較](#音源分離モデルの比較)」を参照してください。初回は重みをダウンロードします。
+- `--separation-model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s` / `scnet_xl`, デフォルト: `htdemucs`): 音源分離のモデル。精度と時間の違いは「[音源分離モデルの比較](#音源分離モデルの比較)」を参照してください。初回は重みをダウンロードします。
 - `--cutoff`: ドラム低域抽出用フィルターの遮断周波数 (Hz, デフォルト: 150.0)。
 - `--threshold`: アタック音強調コンプレッサーの閾値 (デフォルト: 0.2)。
 - `--ratio`: コンプレッサーの比率 (デフォルト: 3.0)。
@@ -231,7 +231,7 @@ python server.py
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。進み具合を知りたいときは、英数字とハイフンの `job_id` (64文字まで) を呼び出し側で決めて渡します。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s` / `scnet_xl`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。進み具合を知りたいときは、英数字とハイフンの `job_id` (64文字まで) を呼び出し側で決めて渡します。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 
@@ -505,19 +505,32 @@ python evaluate.py songs
 
 `--separation-model` ごとに、同じ曲を解析した結果です。
 
-| 指標 | **`htdemucs` (既定)** | `htdemucs_ft` | `htdemucs_6s` |
-| :--- | :---: | :---: | :---: |
-| コードのルートと長短 (11曲) | 86.1% | 86.3% | 85.8% |
-| 7th まで含めたコードの完全一致 (11曲) | 68.2% | 69.9% | 69.2% |
-| キー (22曲) | 21曲 | 21曲 | 21曲 |
-| サビ (20曲、F値) | 79.2% | 75.7% | 78.9% |
-| 約4分の曲の分離時間 (RTX 3070) | 約6秒 | 約23秒 | 約6秒 |
-| 分かれるステム | 4 | 4 | 6 |
+| 指標 | **`htdemucs` (既定)** | `htdemucs_ft` | `htdemucs_6s` | `scnet_xl` |
+| :--- | :---: | :---: | :---: | :---: |
+| コードのルートと長短 (11曲) | 86.1% | 86.3% | 85.8% | 86.2% |
+| 7th まで含めたコードの完全一致 (11曲) | 68.2% | 69.9% | 69.2% | 65.1% |
+| キー (22曲) | 21曲 | 21曲 | 21曲 | 21曲 |
+| サビ (20曲、F値) | 79.2% | 75.7% | 78.9% | 77.9% |
+| 約4分の曲の分離時間 (RTX 3070) | 約6秒 | 約23秒 | 約6秒 | 約17秒 |
+| 分かれるステム | 4 | 4 | 6 | 4 |
 
+分離した音そのものの質 (SDR、大きいほど良い) です。[MUSDB18 の7秒版](https://github.com/sigsep/sigsep-mus-db)のテスト50曲で、曲ごとに求めて平均しました。
+
+| ステム | **`htdemucs` (既定)** | `htdemucs_ft` | `htdemucs_6s` | `scnet_xl` | (参考) BS-Roformer |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| ボーカル | 8.36 | 8.50 | 8.55 | **10.66** | 10.50 |
+| ドラム | 9.39 | 9.55 | 9.15 | **10.75** | 10.47 |
+| ベース | 8.37 | **8.70** | 7.65 | 8.33 | 7.44 |
+| 伴奏 | 4.92 | 4.99 | 4.42 | **6.46** | 6.21 |
+| 平均 | 7.76 | 7.94 | 7.44 | **9.05** | 8.66 |
+
+- `scnet_xl` は [SCNet XL IHF](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.15) です。ボーカルや伴奏を聴く、変換する用途に向いています。CPU では22秒の音に約113秒 (`htdemucs` は約13秒) かかるため、GPU での利用を前提としています。
+- 採点に使った MUSDB18 は、`scnet_xl` の学習データと同じ系統です。配布元が別のデータで測った差は平均で約0.8dBで、ほかの曲での差はこの表より小さい可能性があります。
+- BS-Roformer は [ep_17](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.12) を測りました。全部のステムで `scnet_xl` を下回ったため、組み込んでいません。
+- `scnet_xl` の重みは、作者が MIT ライセンスと[明言しています](https://github.com/ZFTurbo/Music-Source-Separation-Training/issues/245)。ただし、学習データの MUSDB18-HQ は非商用で、データセットの管理者は、学習した重みの商用利用にも制限が及ぶと[答えています](https://github.com/sigsep/sigsep-mus-db/issues/87)。Demucs も MUSDB18 を学習に使っているため、商用で使う場合はどちらも確認が必要です。
 - 解析の精度には大きな差がないため、既定は `htdemucs` のままです。`htdemucs_6s` は、ギターやピアノだけを聴く・消す・配置する用途に向いています。
 - サビの差は少数の曲によるものです。`htdemucs_ft` は1曲で 72%→18% に下がりました。サビ検出の重みは `htdemucs` の結果で選んだため、既定のモデルに有利な比較です。
 - `htdemucs_6s` でも、解析にはギターとピアノを足し戻した伴奏を使います。ピアノの分離は質が低いと[配布元が説明しています](https://github.com/adefossez/demucs)。実際に聴いた3曲のうち、ピアノ中心の1曲 (Let It Be) ではピアノがギター側に混ざっていました。
-- 分離した音そのものの質 (SDR) は測っていません。
 
 ---
 
@@ -528,8 +541,8 @@ python evaluate.py songs
 ### 1. さらなる精度向上アプローチ (TODO)
 - [ ] **短いコードと分数コードの見逃しを減らす**: 1拍のコードは約3分の2、分数コードも約3分の2を見逃す (「[市販曲でのコード進行](#市販曲でのコード進行)」を参照)。
 
-### 2. SOTA 音源分離モデルの統合 (Phase 4: TODO)
-- [ ] **BS-Roformer (Band-Split RoPE Transformer)**: ボーカルおよびドラムの境界アーティファクトを極限まで低減。
+### 2. Web UI の SPA 化 (TODO)
+- [ ] `templates/index.html` 1ファイルの画面を、SPA に作り直す。
 
 ---
 

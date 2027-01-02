@@ -71,7 +71,8 @@ python server.py                                      # http://127.0.0.1:8000
 ### 外部モデルとライセンス
 - **非商用ライセンスの部品を通常の解析に組み込まない**でください。SongFormer (同梱の MuQ の重みが CC-BY-NC 4.0) は `evaluate.py` 専用で、Beat This! は madmom を必要とする `dbn=True` を使いません。
 - SongFormer は配布元のコードを実行するため、`model/songformer/runner.py` の `REVISION` を固定しています。中身を確認せずに更新しないでください。
-- `model/btc/` と `model/skey/` には移植コードが含まれます。不要な整形や書き換えは避けてください (Ruff の緩和は `pyproject.toml`)。
+- 音源分離の重みは、作者が MIT と明言したものだけを使います (`htdemucs*` と `scnet_xl`)。どちらも学習に非商用の MUSDB18-HQ を使っています。出どころやライセンスの不明な重み (BS-Roformer-SW など) は足さないでください。
+- `model/btc/`、`model/skey/`、`model/scnet/` には移植コードが含まれます。不要な整形や書き換えは避けてください (Ruff の緩和は `pyproject.toml`)。
 
 ### 精度の数値
 - README に載せる精度は、実際に測った値だけにし、曲数や条件も書きます。付属の test 音源は合成した2曲だけなので、市販曲での精度の根拠にはなりません。
