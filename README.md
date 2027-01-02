@@ -238,13 +238,13 @@ python server.py
 | メソッド | パス | 内容 |
 | :--- | :--- | :--- |
 | POST | `/api/analyze` | 曲 (`file`) をアップロードして解析し、結果と `track_id`、ステムのURLを返す |
-| GET | `/api/progress/{job_id}` | 解析中の工程と進み具合 (`{"label": "コードを推定中", "fraction": 0.3}`)。終わった解析は 404 |
+| GET | `/api/progress/{job_id}` | 解析中・変換中の工程と進み具合 (`{"label": "コードを推定中", "fraction": 0.3}`)。終わったものは 404 |
 | GET | `/api/genres` | 変換できるジャンルの一覧 |
 | POST | `/api/tracks/{track_id}/remix` | 解析済みの曲を変換する。本文: `{"genre": "lofi", "intensity": 0.8}` |
 | GET | `/api/tracks/{track_id}/{variant}/{stem}.flac` | ステムの取得 (`variant` は `original` や `lofi-80`) |
 | GET | `/api/audio/{filename}` | アップロードした音源の取得 |
 
-`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s` / `scnet_xl`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。進み具合を知りたいときは、英数字とハイフンの `job_id` (64文字まで) を呼び出し側で決めて渡します。
+`/api/analyze` の方式はクエリで指定します: `chord_engine` (`hybrid` / `btc` / `heuristic`)、`separation` (`demucs` / `fast`)、`separation_model` (`htdemucs` / `htdemucs_ft` / `htdemucs_6s` / `scnet_xl`、既定 `htdemucs`)、`beat_engine` (`beat_this` / `librosa`、既定 `beat_this`)、`key_engine` (`rules` / `skey`)、`chord_bass_weight` (既定 `1.0`)。`chord_bass_weight` 以外は Web UI の画面からも選べます。進み具合を知りたいときは、英数字とハイフンの `job_id` (64文字まで) を呼び出し側で決めて渡します (`remix` では本文に `"job_id"` を足します)。
 
 詳しい仕様は、サーバー起動後に [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) で確認できます。
 

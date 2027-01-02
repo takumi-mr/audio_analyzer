@@ -4,11 +4,13 @@
 プリセットではエフェクトを並べるだけでチェーンを宣言できる。
 """
 
+import os
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-import librosa
 import numpy as np
+import torch
 from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import lfilter, oaconvolve, sosfiltfilt
 
@@ -24,8 +26,44 @@ Fx = Callable[[np.ndarray, FxContext], np.ndarray]
 Band = tuple[str, float, float, float]
 
 
+# ステムごとの処理が同時に動いても計算が増えすぎないよう、全体で1つのプールを使う。
+# ここで動かす関数から、さらにこのプールを使ってはいけない (待ち合ったまま止まるため)
+_POOL = ThreadPoolExecutor(min(8, os.cpu_count() or 1))
+_BLOCK = 1 << 15
+
+
+def fill_blocks(
+    shape: tuple[int, ...], compute: Callable[[int, int], np.ndarray]
+) -> np.ndarray:
+    """
+    compute(開始, 終了) の結果を並べた float32 の波形を返す。
+    短い区間に分けて同時に計算するため、長い曲でも速く、途中のメモリも少なくて済む。
+    """
+    out = np.empty(shape, dtype=np.float32)
+
+    def run(start: int) -> None:
+        stop = min(start + _BLOCK, shape[-1])
+        out[..., start:stop] = compute(start, stop)
+
+    list(_POOL.map(run, range(0, shape[-1], _BLOCK)))
+    return out
+
+
+def per_channel(compute: Callable[[int], np.ndarray]) -> np.ndarray:
+    """左右のチャンネルを同時に計算し、(2, samples) にまとめる"""
+    return np.stack(list(_POOL.map(compute, range(2))))
+
+
 def rms(x: np.ndarray) -> float:
-    return float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) if x.size else 0.0
+    if not x.size:
+        return 0.0
+
+    def energy(start: int) -> float:
+        block = x[..., start : start + _BLOCK]
+        return float(np.sum(np.square(block, dtype=np.float64)))
+
+    total = sum(_POOL.map(energy, range(0, x.shape[-1], _BLOCK)))
+    return float(np.sqrt(total / x.size))
 
 
 def db(value: float) -> float:
@@ -91,7 +129,9 @@ def eq(*bands: Band) -> Fx:
     def run(x: np.ndarray, ctx: FxContext) -> np.ndarray:
         sos = np.stack([_biquad(b, ctx.sr) for b in bands])
         padlen = min(int(ctx.sr * 0.05), x.shape[1] - 1)
-        return sosfiltfilt(sos, x, axis=1, padlen=padlen).astype(np.float32)
+        return per_channel(
+            lambda ch: sosfiltfilt(sos, x[ch], padlen=padlen).astype(np.float32)
+        )
 
     return run
 
@@ -103,8 +143,11 @@ def saturate(drive: float) -> Fx:
         level = rms(x)
         if level < 1e-6:
             return x
-        y = np.tanh(x * (drive / (level * 4)))
-        return (y * (level / max(rms(y), 1e-9))).astype(np.float32)
+        y = fill_blocks(
+            x.shape, lambda a, b: np.tanh(x[:, a:b] * (drive / (level * 4)))
+        )
+        y *= level / max(rms(y), 1e-9)
+        return y
 
     return run
 
@@ -124,8 +167,12 @@ def compress(threshold_db: float = -6.0, ratio: float = 4.0) -> Fx:
         env = lfilter([1 - smooth], [1, -smooth], env)
         over = 10 * np.log10(np.maximum(env, 1e-12) / level**2) - threshold_db
         gain = 10 ** (-np.maximum(over, 0) * (1 - 1 / ratio) / 20)
-        y = x * np.interp(np.arange(x.shape[1]), np.arange(n) * hop, gain)
-        return (y * (level / max(rms(y), 1e-9))).astype(np.float32)
+        knots = np.arange(n) * hop
+        y = fill_blocks(
+            x.shape, lambda a, b: x[:, a:b] * np.interp(np.arange(a, b), knots, gain)
+        )
+        y *= level / max(rms(y), 1e-9)
+        return y
 
     return run
 
@@ -140,7 +187,7 @@ def reverb(seconds: float, wet: float, tone_hz: float = 6000.0) -> Fx:
         ir = noise * np.exp(-6.9 * np.arange(n) / n)
         ir = eq(lp(tone_hz), hp(180))(ir.astype(np.float32), ctx)
         ir /= np.sqrt(np.sum(ir**2, axis=1, keepdims=True))
-        tail = oaconvolve(x, ir, axes=1)[:, : x.shape[1]]
+        tail = per_channel(lambda ch: oaconvolve(x[ch], ir[ch])[: x.shape[1]])
         out = x.copy()
         out[:, predelay:] += wet * tail[:, : max(x.shape[1] - predelay, 0)]
         return out.astype(np.float32)
@@ -170,12 +217,21 @@ def modulated_delay(
     x: np.ndarray, sr: int, base_ms: float, depth_ms: float, rate: float, spread: float
 ) -> np.ndarray:
     """LFOで揺れる分数ディレイ。spread は左右のLFO位相差 (rad)"""
-    t = np.arange(x.shape[1])
-    out = np.empty_like(x)
-    for ch in range(2):
-        lfo = np.sin(2 * np.pi * rate * t / sr + ch * spread)
-        out[ch] = np.interp(t - (base_ms + depth_ms * lfo) * sr / 1000, t, x[ch])
-    return out
+    last = x.shape[1] - 1
+
+    def read(a: int, b: int) -> np.ndarray:
+        t = np.arange(a, b)
+        rows = []
+        for ch in range(2):
+            lfo = np.sin(2 * np.pi * rate * t / sr + ch * spread)
+            # 曲の外を読む位置では、端の値を使う
+            at = np.clip(t - (base_ms + depth_ms * lfo) * sr / 1000, 0, last)
+            index = at.astype(np.int64)
+            now, after = x[ch][index], x[ch][np.minimum(index + 1, last)]
+            rows.append(now + (after - now) * (at - index))
+        return np.stack(rows)
+
+    return fill_blocks(x.shape, read)
 
 
 def chorus(depth_ms: float = 3.0, rate: float = 0.6, wet: float = 0.5) -> Fx:
@@ -226,58 +282,73 @@ def limiter_gain(mix: np.ndarray, sr: int, ceiling: float = 0.95) -> np.ndarray:
     全ステムに同じゲインを掛けることで、ステムを分けたままマスターリミッターと同じ結果になる。
     """
     window = max(3, int(sr * 0.005) | 1)
-    peaks = maximum_filter1d(np.max(np.abs(mix), axis=0), window)
+    peaks = maximum_filter1d(np.maximum(np.abs(mix[0]), np.abs(mix[1])), window)
     gain = np.minimum(1.0, ceiling / np.maximum(peaks, 1e-9))
     # 最小値を保持した窓と同じ幅の平均なので、必要なゲイン以下であることが保証される
     return uniform_filter1d(gain, window)
 
 
 def time_stretch(
-    x: np.ndarray, rate: float, n_fft: int, block: int = 256
+    x: np.ndarray, rate: float, n_fft: int, device: str = "cpu", block: int = 256
 ) -> np.ndarray:
     """
     位相ボコーダーによるピッチを保ったテンポ変更 (rate > 1 で速くなる)。
-    メモリを曲の長さに比例させないよう、位相を引き継ぎながら block フレームずつ処理する。
+    計算の途中で使うメモリを抑えるため、位相を引き継ぎながら block フレームずつ処理する。
     """
     hop = n_fft // 4
     length = round(x.shape[1] / rate)
-    spec = librosa.stft(x.astype(np.float32), n_fft=n_fft, hop_length=hop)
-    steps = np.arange(0, spec.shape[-1] - 1, rate)
-    out = np.empty((*spec.shape[:-1], len(steps)), dtype=np.complex64)
-    expected = (2 * np.pi * hop * np.arange(spec.shape[1]) / n_fft)[:, None]
-    accumulated = np.angle(spec[..., :1]).astype(np.float64)
+    window = torch.hann_window(n_fft, device=device)
+    spec = torch.stft(
+        torch.from_numpy(x.astype(np.float32)).to(device),
+        n_fft,
+        hop,
+        window=window,
+        pad_mode="constant",
+        return_complex=True,
+    )
+    steps = torch.from_numpy(np.arange(0, spec.shape[-1] - 1, rate)).to(device)
+    out = torch.empty(
+        (*spec.shape[:-1], len(steps)), dtype=torch.complex64, device=device
+    )
+    # 位相は曲の最後まで積算するため、桁落ちしないよう倍精度で扱う
+    bins = torch.arange(spec.shape[1], device=device, dtype=torch.float64)
+    expected = (2 * np.pi * hop / n_fft * bins)[:, None]
+    accumulated = spec[..., :1].angle().double()
 
     for start in range(0, len(steps), block):
         position = steps[start : start + block]
-        index = np.minimum(position.astype(int), spec.shape[-1] - 2)
-        frac = (position - index).astype(np.float32)
+        index = position.long().clamp(max=spec.shape[-1] - 2)
+        frac = (position - index).float()
         current, following = spec[..., index], spec[..., index + 1]
 
         # 隣接フレーム間の瞬時周波数から、出力フレームごとの位相を積算する
-        phase = np.angle(current)
-        advance = np.angle(following) - phase - expected
-        advance += expected - 2 * np.pi * np.round(advance / (2 * np.pi))
-        total = accumulated + np.cumsum(advance, axis=-1)
-        angles = np.concatenate([accumulated, total[..., :-1]], axis=-1)
+        phase = current.angle().double()
+        advance = following.angle().double() - phase - expected
+        advance += expected - 2 * np.pi * torch.round(advance / (2 * np.pi))
+        total = accumulated + advance.cumsum(-1)
+        angles = torch.cat([accumulated, total[..., :-1]], dim=-1)
         accumulated = total[..., -1:]
 
         # 各ビンの位相回転を最寄りのスペクトルピークに揃える (位相ロック)。
         # ビン間の位相関係が保たれ、位相ボコーダー特有のこもりを抑えられる
-        magnitude = np.abs(current)
+        magnitude = current.abs()
         peaks = _nearest_peak(magnitude)
-        angles = phase + np.take_along_axis(angles - phase, peaks, axis=-2)
-        blended = magnitude * (1 - frac) + np.abs(following) * frac
-        out[..., start : start + block] = blended * np.exp(1j * angles)
+        angles = phase + torch.gather(angles - phase, -2, peaks)
+        blended = magnitude * (1 - frac) + following.abs() * frac
+        out[..., start : start + block] = torch.polar(
+            blended, torch.remainder(angles, 2 * np.pi).float()
+        )
 
-    return librosa.istft(out, hop_length=hop, length=length).astype(np.float32)
+    return torch.istft(out, n_fft, hop, window=window, length=length).cpu().numpy()
 
 
-def _nearest_peak(magnitude: np.ndarray) -> np.ndarray:
+def _nearest_peak(magnitude: torch.Tensor) -> torch.Tensor:
     """周波数軸 (-2) に沿って、各ビンから最も近い極大ビンの番号を返す"""
     bins = magnitude.shape[-2]
-    is_peak = maximum_filter1d(magnitude, 5, axis=-2) == magnitude
-    position = np.arange(bins)[:, None]
-    below = np.maximum.accumulate(np.where(is_peak, position, -bins), axis=-2)
-    above = np.where(is_peak, position, 3 * bins)
-    above = np.flip(np.minimum.accumulate(np.flip(above, -2), axis=-2), -2)
-    return np.where(position - below <= above - position, below, above)
+    highest = torch.nn.functional.max_pool1d(magnitude.mT, 5, stride=1, padding=2).mT
+    is_peak = highest == magnitude
+    position = torch.arange(bins, device=magnitude.device)[:, None]
+    below = torch.where(is_peak, position, -bins).cummax(-2).values
+    above = torch.where(is_peak, position, 3 * bins)
+    above = above.flip(-2).cummin(-2).values.flip(-2)
+    return torch.where(position - below <= above - position, below, above)

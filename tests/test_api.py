@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from model.AudioSignal import AudioSignal
 
 # テストターゲット
-from server import AnalysisProgress, app
+from server import JobProgress, app
 
 
 class TestAPI(unittest.TestCase):
@@ -75,7 +75,7 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(self.client.get("/api/progress/job-1").status_code, 404)
 
     def test_progress_uses_weights(self):
-        progress = AnalysisProgress()
+        progress = JobProgress()
         first, second, unknown = object(), object(), object()
         progress.plan([(first, "A", 1), (second, "B", 3)])
         progress.start(first)
