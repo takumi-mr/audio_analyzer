@@ -667,6 +667,7 @@
 
         <!-- 解析方式の選択 (ボタンは ANALYSIS_OPTIONS から生成) -->
         <div id="analysis-options"></div>
+        <div id="retry-actions" class="btn-row" style="display: none; justify-content: center;"></div>
 
         <!-- 解析中ローディング -->
         <div id="loading-container">
@@ -680,6 +681,14 @@
 
         <!-- 解析結果ダッシュボード -->
         <div id="dashboard">
+            <div class="panel-head">
+                <div>
+                    <h2 id="track-name" style="overflow-wrap: anywhere;"></h2>
+                    <div id="track-methods" class="panel-note"></div>
+                </div>
+                <button type="button" id="new-analysis" class="method-btn">別の曲・別の方式で解析</button>
+            </div>
+
             <!-- 3カラムカード情報 -->
             <div class="dashboard-grid">
                 <div class="card">
@@ -925,6 +934,29 @@
             }));
         }
 
+        // 画面は start (曲と方式の選択) / loading / dashboard のどれか1つを表示する
+        function showView(view) {
+            uploadZone.style.display = view === 'start' ? 'block' : 'none';
+            $('analysis-options').style.display = view === 'start' ? '' : 'none';
+            $('retry-actions').style.display = view === 'start' && lastFile ? 'flex' : 'none';
+            loadingContainer.style.display = view === 'loading' ? 'block' : 'none';
+            dashboard.style.display = view === 'dashboard' ? 'flex' : 'none';
+        }
+
+        // 解析し直せるよう、最後に選んだファイルを覚えておく
+        let lastFile = null;
+
+        function showStart() {
+            audioPlayer.pause();
+            const actions = [];
+            if (lastFile) {
+                actions.push(button(`「${lastFile.name}」をこの方式で解析し直す`, () => handleFile(lastFile)));
+            }
+            if (analysisResult) actions.push(button('結果に戻る', () => showView('dashboard')));
+            $('retry-actions').replaceChildren(...actions);
+            showView('start');
+        }
+
         // ドラッグ＆ドロップイベント設定
         uploadZone.addEventListener('dragover', (e) => {
             e.preventDefault();
@@ -946,6 +978,7 @@
         fileInput.addEventListener('change', (e) => {
             if (e.target.files.length > 0) {
                 handleFile(e.target.files[0]);
+                fileInput.value = ''; // 同じ曲を続けて選んでも change が起きるようにする
             }
         });
 
@@ -979,11 +1012,11 @@
 
         // ファイルアップロード ＆ 解析要求
         function handleFile(file) {
-            uploadZone.style.display = 'none';
-            $('analysis-options').style.display = 'none';
-            loadingContainer.style.display = 'block';
-            dashboard.style.display = 'none';
+            lastFile = file;
+            analysisResult = null;
             audioPlayer.reset();
+            showView('loading');
+            const methods = selectedOptions.map((o, i) => `${ANALYSIS_OPTIONS[i].label}: ${o.label}`).join(' / ');
 
             const formData = new FormData();
             formData.append('file', file);
@@ -1003,16 +1036,15 @@
                 stopProgress();
                 await audioPlayer.load({ key: 'original', stems: data.stems, timeRatio: 1 });
                 analysisResult = data;
-                loadingContainer.style.display = 'none';
-                dashboard.style.display = 'flex';
+                $('track-name').textContent = data.filename;
+                $('track-methods').textContent = methods;
+                showView('dashboard');
                 initDashboard(data);
             })
             .catch(err => {
                 stopProgress();
                 alert(err.message);
-                uploadZone.style.display = 'block';
-                $('analysis-options').style.display = '';
-                loadingContainer.style.display = 'none';
+                showStart();
             });
         }
 
@@ -1241,6 +1273,7 @@
         }
 
         renderAnalysisOptions();
+        $('new-analysis').onclick = showStart;
 
         function renderGenreAnalysis(data) {
             const learned = data.genre_engine === 'ast';
