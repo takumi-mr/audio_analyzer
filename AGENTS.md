@@ -96,6 +96,7 @@ npm run lint && npm test && npm run build             # CI と同じ。build は
 - 同じ性質のクラスを2つ付けると、どちらが効くかは書いた順では決まりません。状態で変わる色などは、どちらか一方だけが付くようにしてください。
 - 再生位置は毎秒20回変わります。コンポーネントでは `usePlayer((s) => ...)` で必要な値だけを取り出してください。毎回新しい配列やオブジェクトを返すと、描画が止まらなくなります。
 - プレイヤーの設定 (`SpatialSettings`) は書き換えず、`player.updateSettings` などで変えてください。
+- 立体音響の配置図 (`components/SpatialViews.tsx`) の3つの図は、視点の向きだけが違う同じ描画です。投影とドラッグの計算は `spatialView.ts` にあります。図の中の長さは実際の距離と違うので、`toViewLength` を通してください。
 - 解析結果のキーを変えたら `frontend/src/types.ts` も変えてください。Python 側との食い違いは自動では検出されません。
 
 ### サーバー

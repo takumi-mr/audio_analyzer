@@ -56,7 +56,7 @@ interface SliderProps {
 }
 
 export const Slider = ({ label, display, className = '', onChange, ...input }: SliderProps) => (
-  <label className={`flex items-center gap-[0.6rem] text-[0.8rem] text-muted ${className}`}>
+  <label className={`flex items-center gap-[0.6rem] text-[0.8rem] whitespace-nowrap text-muted ${className}`}>
     {label}
     <input
       type="range"
